@@ -1,0 +1,42 @@
+# Python virtual environment
+.venv/
+
+# Node / frontend dependencies and build output
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Keys, certificates, backups, and logs
+*.pem
+*.key
+*.p12
+*.pfx
+*.bak
+*.log
+
+# Editor / OS clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
