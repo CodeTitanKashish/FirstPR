@@ -261,6 +261,13 @@ export function resetPassword({ token, password, confirm_password }) {
   })
 }
 
+export function confirmEmailVerification({ token }) {
+  return apiRequest('/api/owner/email/confirm', {
+    method: 'POST',
+    body: { token },
+  })
+}
+
 export function fetchCurrentUser() {
   return apiRequest('/api/auth/me', {
     method: 'GET',

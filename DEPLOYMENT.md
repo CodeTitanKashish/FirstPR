@@ -24,3 +24,22 @@
 - **Target RPO:** ≤ 15 minutes (Postgres PITR).
 - **Target RTO:** ≤ 2 hours.
 - **Rollback:** Roll back Render container image tag; for DB issues restore pre-migration PITR snapshot; R2 object versioning protects deleted/overwritten blobs.
+
+## Vercel Same-Origin `/api` Proxy (Keeps `COOKIE_SAMESITE=lax`)
+Leave `VITE_API_BASE_URL` **empty** in Vercel so `frontend/src/services/api.js` sends relative `/api/...` requests.
+Once the Render backend URL (`https://<your-render-service>.onrender.com`) is assigned, prepend these rewrites **before** the SPA fallback rule in `frontend/vercel.json`:
+
+```json
+{
+  "source": "/api/:path*",
+  "destination": "https://<your-render-service>.onrender.com/api/:path*"
+},
+{
+  "source": "/health",
+  "destination": "https://<your-render-service>.onrender.com/health"
+},
+{
+  "source": "/ready",
+  "destination": "https://<your-render-service>.onrender.com/ready"
+}
+```
