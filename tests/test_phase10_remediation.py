@@ -128,6 +128,50 @@ class Phase10RemediationTests(unittest.TestCase):
         s3.delete("users/1/suggestions/1/proposed.txt")
         fake_client.delete_object.assert_called_once()
 
+    def test_s3_object_storage_uses_path_style_addressing(self) -> None:
+        import sys
+        import types
+        from unittest.mock import patch
+
+        fake_boto3 = types.ModuleType("boto3")
+        mock_client_fn = MagicMock(return_value=MagicMock())
+        fake_boto3.client = mock_client_fn
+
+        fake_botocore = types.ModuleType("botocore")
+        fake_botocore_config = types.ModuleType("botocore.config")
+
+        class _FakeConfig:
+            def __init__(self, *, s3: dict[str, str]) -> None:
+                self.s3 = s3
+
+        fake_botocore_config.Config = _FakeConfig
+        fake_botocore.config = fake_botocore_config
+
+        with patch.dict(
+            sys.modules,
+            {
+                "boto3": fake_boto3,
+                "botocore": fake_botocore,
+                "botocore.config": fake_botocore_config,
+            },
+        ):
+            S3ObjectStorage(
+                bucket="firstpr-storage",
+                endpoint_url="https://s3.dbbyte.com",
+                access_key_id="ak-placeholder",
+                secret_access_key="sk-placeholder",
+                region_name="auto",
+            )
+
+        mock_client_fn.assert_called_once()
+        args, kwargs = mock_client_fn.call_args
+        self.assertEqual(args, ("s3",))
+        self.assertEqual(kwargs["endpoint_url"], "https://s3.dbbyte.com")
+        self.assertEqual(kwargs["aws_access_key_id"], "ak-placeholder")
+        self.assertEqual(kwargs["aws_secret_access_key"], "sk-placeholder")
+        self.assertEqual(kwargs["region_name"], "auto")
+        self.assertEqual(kwargs["config"].s3, {"addressing_style": "path"})
+
     def test_owner_totp_mfa_recovery_codes_email_verify_and_audit_logs(self) -> None:
         token = "b" * 32
         owner_id = bootstrap_owner(

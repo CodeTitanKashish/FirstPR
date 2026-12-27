@@ -202,6 +202,7 @@ class S3ObjectStorage(ObjectStorageBackend):
             self._client = client
         else:
             import boto3  # Imported lazily so dev/tests do not require boto3
+            from botocore.config import Config
 
             self._client = boto3.client(
                 "s3",
@@ -209,6 +210,7 @@ class S3ObjectStorage(ObjectStorageBackend):
                 aws_access_key_id=access_key_id,
                 aws_secret_access_key=secret_access_key,
                 region_name=region_name,
+                config=Config(s3={"addressing_style": "path"}),
             )
 
     def put(
