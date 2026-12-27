@@ -9,7 +9,7 @@
 - **Database:** Neon PostgreSQL with TLS (`sslmode=require`) & automated backups/PITR.
 - **Object Storage:** Private DBByte S3-compatible bucket (`firstpr-storage`, `https://s3.dbbyte.com`, region `auto`, path-style addressing).
 - **Email:** Resend HTTPS API (`EMAIL_PROVIDER=resend`) with verified sender domain.
-- **AI:** Google Gemini Interactions API (`GEMINI_API_KEY`, server-side only).
+- **AI:** Safely disabled by default (`AI_MENTOR_ENABLED=false`). When enabled (`AI_MENTOR_ENABLED=true`), requires server-side `GEMINI_API_KEY` (Google Gemini Interactions API).
 
 ## Origin, CORS & Cookie Security
 - Because the React frontend and FastAPI backend share **one HTTPS origin** (`https://<your-render-service>.onrender.com`), session cookies stay strict:

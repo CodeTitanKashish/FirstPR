@@ -32,6 +32,7 @@ from backend.ai_service import (
     _strip_code_fences,
 )
 from backend.config import (
+    AI_MENTOR_ENABLED,
     GEMINI_API_KEY,
     GEMINI_API_REVISION,
     GEMINI_MODEL,
@@ -466,6 +467,10 @@ class GeminiCodeSuggestionProvider(CodeSuggestionProvider):
 
 def get_code_suggestion_provider() -> CodeSuggestionProvider:
     """Return the configured CodeSuggestionProvider or raise AIMentorUnavailableError."""
+    if not AI_MENTOR_ENABLED:
+        raise AIMentorUnavailableError(
+            "AI Code Suggestions are currently disabled."
+        )
     if not GEMINI_API_KEY:
         raise AIMentorUnavailableError(
             "AI Code Suggestions are not configured right now."

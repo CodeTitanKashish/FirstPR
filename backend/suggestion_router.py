@@ -32,6 +32,7 @@ from backend.code_suggestion_service import (
     validate_and_build_diffs,
 )
 from backend.config import (
+    AI_MENTOR_ENABLED,
     AI_SUGGESTION_RATE_LIMIT_PER_HOUR,
     AI_SUGGESTION_RATE_LIMIT_PER_MIN,
     APP_ENV,
@@ -144,7 +145,7 @@ def suggestion_status(
     _current_user: UserPublic = Depends(get_current_user),
 ) -> SuggestionStatusResponse:
     """Report whether the AI code suggestion provider is configured (no secrets)."""
-    configured = bool(GEMINI_API_KEY and GEMINI_MODEL)
+    configured = bool(AI_MENTOR_ENABLED and GEMINI_API_KEY and GEMINI_MODEL)
     return SuggestionStatusResponse(
         configured=configured,
         provider="gemini" if configured else None,

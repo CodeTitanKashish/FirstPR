@@ -43,6 +43,7 @@ class Phase10RemediationTests(unittest.TestCase):
             r2_access_key_id="ak",
             r2_secret_access_key="sk",
             gemini_api_key="gem",
+            ai_mentor_enabled=True,
             email_provider="resend",
             resend_api_key="re_test_key_placeholder",
             email_from="no-reply@firstpr.dev",

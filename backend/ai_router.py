@@ -24,6 +24,7 @@ from backend.auth import UserPublic, get_current_user
 from backend.config import (
     AI_MENTOR_CACHE_MAX_ENTRIES,
     AI_MENTOR_CACHE_TTL_SECONDS,
+    AI_MENTOR_ENABLED,
     AI_MENTOR_RATE_LIMIT_PER_HOUR,
     AI_MENTOR_RATE_LIMIT_PER_MIN,
     APP_ENV,
@@ -182,7 +183,7 @@ async def _fetch_optional_repo_context(owner: str, repo: str) -> RepoContextInpu
 @router.get("/status", response_model=MentorStatusResponse)
 def mentor_status() -> MentorStatusResponse:
     """Report whether the AI Issue Mentor is configured (never exposes secrets)."""
-    configured = bool(GEMINI_API_KEY and GEMINI_MODEL)
+    configured = bool(AI_MENTOR_ENABLED and GEMINI_API_KEY and GEMINI_MODEL)
     return MentorStatusResponse(
         configured=configured,
         provider="gemini" if configured else None,

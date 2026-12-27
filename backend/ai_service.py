@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from backend.ai_schemas import EvidenceClaim, MentorAnalysis, RepoContextInput
 from backend.config import (
+    AI_MENTOR_ENABLED,
     GEMINI_API_KEY,
     GEMINI_API_REVISION,
     GEMINI_MODEL,
@@ -498,6 +499,10 @@ class GeminiMentorProvider(IssueMentorProvider):
 
 def get_mentor_provider() -> IssueMentorProvider:
     """Return the configured AI mentor provider or raise AIMentorUnavailableError."""
+    if not AI_MENTOR_ENABLED:
+        raise AIMentorUnavailableError(
+            "AI Issue Mentor is currently disabled."
+        )
     if not GEMINI_API_KEY:
         raise AIMentorUnavailableError(
             "AI Issue Mentor is not configured right now."

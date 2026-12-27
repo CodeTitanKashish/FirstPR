@@ -85,8 +85,9 @@ _raw_origins = os.getenv(
 FRONTEND_ORIGINS = [origin.strip() for origin in _raw_origins.split(",") if origin.strip()]
 
 # ---------------------------------------------------------------------------
-# AI Issue Mentor configuration (optional; never breaks non-AI features)
+# AI Issue Mentor configuration (safely disabled by default; optional)
 # ---------------------------------------------------------------------------
+AI_MENTOR_ENABLED = _parse_bool(os.getenv("AI_MENTOR_ENABLED"), default=False)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip()
 GEMINI_TIMEOUT_SECONDS = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "60.0"))
@@ -135,6 +136,7 @@ def validate_production_config(
     r2_access_key_id: str | None = None,
     r2_secret_access_key: str | None = None,
     gemini_api_key: str | None = None,
+    ai_mentor_enabled: bool | None = None,
     email_provider: str | None = None,
     resend_api_key: str | None = None,
     email_from: str | None = None,
@@ -179,9 +181,10 @@ def validate_production_config(
     if not endpoint.lower().startswith("https://"):
         raise RuntimeError(f"R2_ENDPOINT_URL must use HTTPS in {env}.")
 
+    ai_enabled = AI_MENTOR_ENABLED if ai_mentor_enabled is None else bool(ai_mentor_enabled)
     gem_key = GEMINI_API_KEY if gemini_api_key is None else gemini_api_key.strip()
-    if not gem_key:
-        raise RuntimeError(f"GEMINI_API_KEY is required in {env} for AI features.")
+    if ai_enabled and not gem_key:
+        raise RuntimeError(f"GEMINI_API_KEY is required in {env} when AI_MENTOR_ENABLED=true.")
 
     provider = (EMAIL_PROVIDER if email_provider is None else email_provider).strip().lower()
     if provider != "resend":
