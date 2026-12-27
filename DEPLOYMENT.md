@@ -1,40 +1,40 @@
-# FirstPR Cloud Deployment & Recovery Runbook (Render-Only Hosting)
+# FirstPR Cloud Deployment & Recovery Runbook (Single-Origin Render)
 
 > **Status:** Preparation only. No cloud resources have been provisioned or deployed.
 
-## Target Architecture (Zero PC Dependency)
-- **Frontend:** Render Static Site (`firstpr-web`) — builds with `cd frontend && npm ci && npm run build`, publishes `frontend/dist`, SPA rewrite `/*` → `/index.html`.
-- **Backend:** Render Docker Web Service (`firstpr-api`) — builds root [`Dockerfile`](Dockerfile), binds Render's dynamic `${PORT:-8000}`, health check at `/ready`.
+## Target Architecture (Zero PC Dependency, Single HTTPS Origin)
+- **Single Web Service (`firstpr-api`):** Render Free Docker Web Service built from the multi-stage [`Dockerfile`](Dockerfile):
+  - Stage 1 (`node:20-slim`): runs `npm ci && npm run build` inside `frontend/` with no `VITE_API_BASE_URL` (uses relative `/api/*` requests).
+  - Stage 2 (`python:3.12-slim`): copies only `frontend/dist` into the runtime image and serves `/` (SPA `index.html`), `/assets/*`, `/api/*`, `/health`, `/ready`, and `/docs`.
 - **Database:** Neon PostgreSQL with TLS (`sslmode=require`) & automated backups/PITR.
-- **Object Storage:** Private Cloudflare R2 bucket with object versioning (zero public ACLs).
+- **Object Storage:** Private DBByte S3-compatible bucket (`firstpr-storage`, `https://s3.dbbyte.com`, region `auto`, path-style addressing).
 - **Email:** Resend HTTPS API (`EMAIL_PROVIDER=resend`) with verified sender domain.
 - **AI:** Google Gemini Interactions API (`GEMINI_API_KEY`, server-side only).
 
-## Frontend-to-Backend API URL, CORS & Cookies
-- **Frontend (`firstpr-web`):** Set `VITE_API_BASE_URL` to the exact HTTPS URL of `firstpr-api` (no trailing slash), e.g. `https://api.<domain>` or `https://firstpr-api.onrender.com`.
-- **Backend (`firstpr-api`):** Set `FRONTEND_ORIGINS` to the exact HTTPS URL of `firstpr-web` (no trailing slash, no wildcards, no localhost).
-- **Cookie Security:**
-  - Always keep `COOKIE_SECURE=true` and `HttpOnly` enabled (enforced in `staging` and `production`).
-  - **Recommended (Same-Site Custom Domain):** Map `app.<domain>` → `firstpr-web` and `api.<domain>` → `firstpr-api`. Both share the same registrable domain, so keep `COOKIE_SAMESITE=lax`.
-  - **Default `*.onrender.com` Hostnames:** Because `onrender.com` is on the Public Suffix List, `firstpr-web.onrender.com` and `firstpr-api.onrender.com` are cross-site in browsers. To send session cookies across them, you must either use custom subdomains (recommended) or explicitly set `COOKIE_SAMESITE=none` alongside `COOKIE_SECURE=true`.
+## Origin, CORS & Cookie Security
+- Because the React frontend and FastAPI backend share **one HTTPS origin** (`https://<your-render-service>.onrender.com`), session cookies stay strict:
+  - `HttpOnly=true`
+  - `COOKIE_SECURE=true`
+  - `COOKIE_SAMESITE=lax`
+- Once Render assigns the real service hostname, set these env vars to match it (no trailing slash):
+  - `FRONTEND_ORIGINS=https://<your-render-service>.onrender.com`
+  - `EMAIL_VERIFY_URL_BASE=https://<your-render-service>.onrender.com/verify-email`
+  - `PASSWORD_RESET_URL_BASE=https://<your-render-service>.onrender.com/reset-password`
 
 ## Owner-Approved Provisioning & Launch Sequence
-1. Register/verify Render, Neon, Cloudflare (R2), Resend, and Google AI Studio accounts under the owner's MFA-protected email.
-2. Provision Neon PostgreSQL (TLS `sslmode=require` + backups/PITR).
-3. Provision private Cloudflare R2 bucket (enable versioning + scoped API token).
+1. Ensure Render, Neon, DBByte, Resend, and Google AI Studio accounts are secured under the owner's MFA-protected email.
+2. Provision Neon PostgreSQL (TLS `sslmode=require`).
+3. Verify private DBByte bucket (`firstpr-storage`, `https://s3.dbbyte.com`, `auto`).
 4. Verify sender domain in Resend and create `RESEND_API_KEY`.
-5. Configure Render Blueprint ([`render.yaml`](render.yaml)):
-   - **`firstpr-api` env vars:** `APP_ENV=production`, `DATABASE_URL`, `SECRET_KEY`, `GEMINI_API_KEY`, `FRONTEND_ORIGINS`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE`, `INVITE_ONLY_REGISTRATION=true`, `BETA_INVITE_CODES`, `R2_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_REGION=auto`, `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_VERIFY_URL_BASE`, `PASSWORD_RESET_URL_BASE`, `PASSWORD_RESET_TTL_MINUTES=30`.
-   - **`firstpr-web` env var:** `VITE_API_BASE_URL=https://<firstpr-api-url>`.
-6. Run Alembic migrations once against Neon's direct connection URL: `alembic upgrade head` (`0001`–`0005`; migrations never run automatically on startup).
-7. Run one-time CLI owner bootstrap (`python -m backend.bootstrap_owner`), then immediately delete `OWNER_BOOTSTRAP_TOKEN`, verify owner email via `/verify-email`, and enroll TOTP MFA.
-8. Verify `/health` and `/ready` on `firstpr-api`, and confirm login, session persistence, logout, forgot/reset password, email verification, and SPA route refreshes (`/dashboard`, `/login`, `/verify-email`, `/reset-password`) on `firstpr-web`.
-9. Perform backup-restore drill on Neon and execute **PC-OFF acceptance test** with the owner's Windows PC completely powered off.
+5. Create the Render Blueprint from [`render.yaml`](render.yaml) and fill all `sync: false` secrets on `firstpr-api`.
+6. Run Alembic migrations once against Neon's direct URL: `alembic upgrade head` (`0001`–`0005`; migrations never run automatically on startup).
+7. Run one-time CLI owner bootstrap (`python -m backend.bootstrap_owner`), immediately delete `OWNER_BOOTSTRAP_TOKEN`, verify owner email via `/verify-email`, and enroll TOTP MFA.
+8. Verify `/health`, `/ready`, `/api/info`, SPA routes (`/login`, `/forgot-password`, `/reset-password`, `/verify-email`, `/dashboard`), login/session/logout, email delivery, and **PC-OFF acceptance test**.
 
 ## Recovery Objectives & Rollback
 - **Target RPO:** ≤ 15 minutes (Neon PITR).
 - **Target RTO:** ≤ 2 hours.
-- **Rollback:** Roll back Render service deploy; for DB issues restore pre-migration Neon branch/PITR snapshot; R2 object versioning protects deleted/overwritten blobs.
+- **Rollback:** Roll back Render deploy; restore pre-migration Neon branch/PITR snapshot if needed; object storage holds immutable SHA-256-verified artifacts.
 
 ## Note on Unused File
-- `frontend/vercel.json` is left intact (not deleted) but is **unused** under Render-only hosting. Remove it only if you no longer plan to deploy on Vercel.
+- `frontend/vercel.json` is kept intact (not deleted) but is **unused** under single-origin Render hosting.

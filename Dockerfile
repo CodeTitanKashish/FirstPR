@@ -1,3 +1,14 @@
+FROM node:20-slim AS frontend-builder
+
+WORKDIR /frontend-build
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+RUN npm run build
+
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,6 +23,7 @@ COPY requirements.txt /app/requirements.txt
 COPY backend/ /app/backend/
 COPY alembic/ /app/alembic/
 COPY alembic.ini /app/alembic.ini
+COPY --from=frontend-builder /frontend-build/dist /app/frontend/dist
 
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
     pip install --no-cache-dir "psycopg[binary]>=3.1,<4.0" "boto3>=1.34,<2.0"

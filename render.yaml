@@ -1,7 +1,7 @@
-# Render blueprint — Render-only hosting (configuration only; NOT provisioned automatically).
-# Frontend: Render Static Site (firstpr-web)
-# Backend:  Render Docker Web Service (firstpr-api)
-# Data:     Neon PostgreSQL + Cloudflare R2 + Resend
+# Render blueprint — Single-origin Render Free Docker Web Service.
+# Serves both the compiled React/Vite frontend (/) and FastAPI backend (/api/*)
+# from ONE HTTPS origin so COOKIE_SAMESITE=lax + COOKIE_SECURE=true work safely
+# without a custom domain. External services: Neon PostgreSQL, DBByte S3, Resend, Gemini.
 services:
   - type: web
     name: firstpr-api
@@ -14,9 +14,6 @@ services:
         value: production
       - key: COOKIE_SECURE
         value: "true"
-      # Use "lax" with same-site custom subdomains (app.<domain> + api.<domain>).
-      # If deploying on two default *.onrender.com hostnames (cross-site due to the
-      # Public Suffix List), set COOKIE_SAMESITE=none (with COOKIE_SECURE=true).
       - key: COOKIE_SAMESITE
         value: lax
       - key: INVITE_ONLY_REGISTRATION
@@ -53,18 +50,3 @@ services:
         sync: false
       - key: R2_REGION
         value: auto
-
-  - type: web
-    name: firstpr-web
-    runtime: static
-    buildCommand: cd frontend && npm ci && npm run build
-    staticPublishPath: frontend/dist
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
-    envVars:
-      # Set to the deployed Render backend HTTPS URL (no trailing slash), e.g.:
-      #   https://firstpr-api.onrender.com   or   https://api.<domain>
-      - key: VITE_API_BASE_URL
-        sync: false

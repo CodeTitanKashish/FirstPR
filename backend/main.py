@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -99,8 +102,8 @@ class IssueListResponse(BaseModel):
     issues: list[GitHubIssue]
 
 
-@app.get("/", response_model=dict[str, str])
-def read_root() -> dict[str, str]:
+@app.get("/api/info", response_model=dict[str, str])
+def read_api_info() -> dict[str, str]:
     """Return a welcome message with project and team information."""
     return {
         "project": "FirstPR",
@@ -175,3 +178,57 @@ async def list_repository_issues(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
     return IssueListResponse(**result)
+
+
+# ---------------------------------------------------------------------------
+# Single-origin compiled React SPA serving (registered AFTER all API routes)
+# ---------------------------------------------------------------------------
+FRONTEND_DIST_DIR = (Path(__file__).resolve().parent.parent / "frontend" / "dist").resolve()
+_FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+if _FRONTEND_ASSETS_DIR.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND_ASSETS_DIR)), name="frontend-assets")
+
+
+def _serve_spa_index() -> Response:
+    index_path = FRONTEND_DIST_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Frontend build not found.",
+        )
+    return FileResponse(index_path, media_type="text/html")
+
+
+@app.get("/", include_in_schema=False)
+def serve_root() -> Response:
+    """Serve the compiled React application root (or API info if dist is absent)."""
+    if (FRONTEND_DIST_DIR / "index.html").is_file():
+        return _serve_spa_index()
+    return Response(
+        content='{"project":"FirstPR","team":"APEX_HAYES","message":"Welcome to FirstPR!"}',
+        media_type="application/json",
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa_fallback(full_path: str) -> Response:
+    """Serve safe static files from frontend/dist or fall back to index.html for SPA routes.
+
+    Unknown /api/* paths always return JSON 404 (never HTML). Path traversal is strictly blocked.
+    """
+    normalized = (full_path or "").replace("\\", "/").lstrip("/")
+    if normalized == "api" or normalized.startswith("api/"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="API endpoint not found.",
+        )
+
+    if "\x00" in normalized or ".." in normalized.split("/"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+    if normalized and FRONTEND_DIST_DIR.is_dir():
+        candidate = (FRONTEND_DIST_DIR / normalized).resolve()
+        if candidate.is_relative_to(FRONTEND_DIST_DIR) and candidate.is_file():
+            return FileResponse(candidate)
+
+    return _serve_spa_index()
