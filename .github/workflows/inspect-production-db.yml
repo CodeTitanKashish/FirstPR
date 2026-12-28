@@ -30,16 +30,21 @@ jobs:
                       cur.execute("SET TRANSACTION READ ONLY")
 
                       cur.execute("""
-                          SELECT version_num
-                          FROM public.alembic_version
+                          SELECT EXISTS (
+                              SELECT 1
+                              FROM information_schema.tables
+                              WHERE table_schema = 'public'
+                                AND table_name = 'alembic_version'
+                          )
                       """)
-                      try:
-                          revision = cur.fetchone()
-                          print("Alembic revision:", revision[0] if revision else "EMPTY")
-                      except psycopg.errors.UndefinedTable:
-                          conn.rollback()
-                          cur.execute("SET TRANSACTION READ ONLY")
-                          print("Alembic revision: TABLE MISSING")
+
+                      if cur.fetchone()[0]:
+                          cur.execute(
+                              "SELECT version_num FROM public.alembic_version"
+                          )
+                          print("Alembic revisions:", cur.fetchall())
+                      else:
+                          print("Alembic version table: MISSING")
 
                       cur.execute("""
                           SELECT table_name
@@ -48,6 +53,7 @@ jobs:
                             AND table_type = 'BASE TABLE'
                           ORDER BY table_name
                       """)
+
                       print("\nPUBLIC TABLES:")
                       for row in cur.fetchall():
                           print("-", row[0])
@@ -58,6 +64,7 @@ jobs:
                           WHERE table_schema = 'public'
                           ORDER BY table_name, ordinal_position
                       """)
+
                       print("\nTABLE COLUMNS:")
                       for table, column in cur.fetchall():
                           print(f"{table}.{column}")
