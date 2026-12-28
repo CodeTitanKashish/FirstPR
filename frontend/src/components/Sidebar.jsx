@@ -19,15 +19,30 @@ import Logo from './Logo'
 import Button from './Button'
 import { useAuth } from '../context/AuthContext'
 
-const SIDEBAR_ITEMS = [
-  { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-  { label: 'Explore', to: '/explore', icon: Search },
-  { label: 'Discover Issues', to: '/issues', icon: CircleDot },
-  { label: 'Saved Repositories', to: '/saved', icon: FolderGit2 },
-  { label: 'Bookmarked Issues', to: '/bookmarks', icon: Bookmark },
-  { label: 'Code Suggestions', to: '/suggestions', icon: FileCode2 },
-  { label: 'Contributions', to: '/contributions', icon: ShieldCheck },
-  { label: 'Pull Requests', to: '/pull-requests', icon: GitPullRequest },
+const NAV_GROUPS = [
+  {
+    label: 'Discover',
+    items: [
+      { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
+      { label: 'Explore', to: '/explore', icon: Search },
+      { label: 'Discover Issues', to: '/issues', icon: CircleDot },
+    ],
+  },
+  {
+    label: 'My Workspace',
+    items: [
+      { label: 'Saved Repositories', to: '/saved', icon: FolderGit2 },
+      { label: 'Bookmarked Issues', to: '/bookmarks', icon: Bookmark },
+    ],
+  },
+  {
+    label: 'Contribution Flow',
+    items: [
+      { label: 'Code Suggestions', to: '/suggestions', icon: FileCode2 },
+      { label: 'Contributions', to: '/contributions', icon: ShieldCheck },
+      { label: 'Pull Requests', to: '/pull-requests', icon: GitPullRequest },
+    ],
+  },
 ]
 
 function SidebarContent({ onNavigate }) {
@@ -65,36 +80,37 @@ function SidebarContent({ onNavigate }) {
           )}
         </div>
 
-        <nav className="p-3 space-y-1" aria-label="Workspace navigation">
-          <p className="px-3 pb-1.5 pt-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Workspace
-          </p>
-          {SIDEBAR_ITEMS.map((item) => {
-            const Icon = item.icon
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  [
-                    'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
-                    isActive
-                      ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
-                      : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100 border border-transparent',
-                  ].join(' ')
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                {item.label}
-              </NavLink>
-            )
-          })}
+        <nav className="p-3 space-y-5" aria-label="Workspace navigation">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="space-y-1">
+              <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
+                {group.label}
+              </p>
+              {group.items.map((item) => {
+                const Icon = item.icon
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={onNavigate}
+                    className={({ isActive }) =>
+                      [
+                        'flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                        isActive
+                          ? 'bg-emerald-500/12 text-emerald-300 border border-emerald-500/25'
+                          : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100 border border-transparent',
+                      ].join(' ')
+                    }
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    {item.label}
+                  </NavLink>
+                )
+              })}
+            </div>
+          ))}
 
-          <div className="pt-4">
-            <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              General
-            </p>
+          <div className="pt-2 border-t border-white/[0.06]">
             <NavLink
               to="/"
               onClick={onNavigate}
@@ -131,13 +147,13 @@ function SidebarContent({ onNavigate }) {
             <div>
               <p className="text-xs font-medium text-zinc-200">Guest mode</p>
               <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-500">
-                Sign in to prepare your saved repos and progress workspace.
+                Sign in to save repos and track your workspace.
               </p>
             </div>
             <div className="flex flex-col gap-1.5">
               <Button variant="primary" size="sm" to="/signup" onClick={onNavigate} className="w-full">
                 <UserPlus className="h-3.5 w-3.5" />
-                Get Started
+                Join Free
               </Button>
               <Button variant="secondary" size="sm" to="/login" onClick={onNavigate} className="w-full">
                 <LogIn className="h-3.5 w-3.5" />
@@ -154,12 +170,10 @@ function SidebarContent({ onNavigate }) {
 export default function Sidebar({ mobileOpen, onClose }) {
   return (
     <>
-      {/* Desktop fixed rail */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:flex lg:w-64 lg:flex-col border-r border-white/[0.07] bg-[#0b0b0e]">
         <SidebarContent />
       </aside>
 
-      {/* Mobile slide-over drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div

@@ -10,6 +10,8 @@ import {
   FolderGit2,
   Bookmark,
   ExternalLink,
+  FileCode2,
+  GitPullRequest,
 } from 'lucide-react'
 import AppLayout from '../components/AppLayout'
 import Button from '../components/Button'
@@ -181,49 +183,88 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Entry-point cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-6 sm:p-7 flex flex-col justify-between transition-colors hover:border-white/[0.16]">
+      {/* Entry-point workspace hub cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <Link
+          to="/explore"
+          className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-5 flex flex-col justify-between transition-all hover:border-emerald-500/35 hover:bg-[#121216]"
+        >
           <div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
-              <Search className="h-5 w-5" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+              <Search className="h-4.5 w-4.5" />
             </div>
-            <h2 className="mt-5 text-xl font-semibold tracking-tight text-zinc-100">
+            <h2 className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
               Repository Explorer
             </h2>
-            <p className="mt-2 text-sm sm:text-[15px] leading-relaxed text-zinc-400">
-              Look up any public GitHub repository to review its description, stars,
-              forks, programming languages, and README preview.
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              Inspect public GitHub repos, languages, stars, and READMEs.
             </p>
           </div>
-          <div className="mt-6">
-            <Button variant="primary" size="md" to="/explore" className="w-full sm:w-auto">
-              Open Explorer
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-emerald-400 group-hover:gap-1.5 transition-all">
+            Open Explorer <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
 
-        <div className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-6 sm:p-7 flex flex-col justify-between transition-colors hover:border-white/[0.16]">
+        <Link
+          to="/issues"
+          className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-5 flex flex-col justify-between transition-all hover:border-emerald-500/35 hover:bg-[#121216]"
+        >
           <div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.1] bg-zinc-900 text-emerald-400">
-              <CircleDot className="h-5 w-5" />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-zinc-900 text-emerald-400">
+              <CircleDot className="h-4.5 w-4.5" />
             </div>
-            <h2 className="mt-5 text-xl font-semibold tracking-tight text-zinc-100">
-              Issue Discovery
+            <h2 className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
+              Discover Issues
             </h2>
-            <p className="mt-2 text-sm sm:text-[15px] leading-relaxed text-zinc-400">
-              Browse real open issues from a public repository and filter specifically
-              for <code className="text-emerald-300 text-xs sm:text-[13px]">good first issue</code> labels.
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              Filter open issues tagged{' '}
+              <code className="text-emerald-300 text-[11px]">good first issue</code>.
             </p>
           </div>
-          <div className="mt-6">
-            <Button variant="secondary" size="md" to="/issues" className="w-full sm:w-auto">
-              Discover Issues
-              <ArrowRight className="h-4 w-4" />
-            </Button>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-emerald-400 group-hover:gap-1.5 transition-all">
+            Browse Issues <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
+
+        <Link
+          to="/suggestions"
+          className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-5 flex flex-col justify-between transition-all hover:border-emerald-500/35 hover:bg-[#121216]"
+        >
+          <div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-zinc-900 text-emerald-400">
+              <FileCode2 className="h-4.5 w-4.5" />
+            </div>
+            <h2 className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
+              Code Suggestions
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              Review diffs pinned to commit SHAs with explicit approval.
+            </p>
           </div>
-        </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-emerald-400 group-hover:gap-1.5 transition-all">
+            Open Studio <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
+
+        <Link
+          to="/pull-requests"
+          className="group rounded-2xl border border-white/[0.08] bg-[#0f0f12] p-5 flex flex-col justify-between transition-all hover:border-emerald-500/35 hover:bg-[#121216]"
+        >
+          <div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-zinc-900 text-emerald-400">
+              <GitPullRequest className="h-4.5 w-4.5" />
+            </div>
+            <h2 className="mt-4 text-base font-semibold tracking-tight text-zinc-100">
+              Pull Requests
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+              Prepare clean branch names, titles, and PR descriptions.
+            </p>
+          </div>
+          <span className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-emerald-400 group-hover:gap-1.5 transition-all">
+            Prepare PR <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
       </div>
 
       {/* Main grid: Recently saved & bookmarked + Getting started checklist */}
@@ -258,7 +299,7 @@ export default function DashboardPage() {
               <EmptyState
                 icon={FolderGit2}
                 title="No saved repositories yet"
-                description="Repositories you save from Repository Explorer will appear here. All counts come directly from your SQLite database."
+                description="Repositories you save from Repository Explorer will appear here. All counts come directly from your workspace database."
                 action={
                   <Button variant="primary" size="sm" to="/explore">
                     Explore Repositories
