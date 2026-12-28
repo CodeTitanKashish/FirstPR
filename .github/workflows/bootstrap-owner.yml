@@ -1,0 +1,34 @@
+name: Bootstrap FirstPR Owner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install "psycopg[binary]>=3.1,<4"
+
+      - name: Create sole owner account
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          OWNER_BOOTSTRAP_TOKEN: ${{ secrets.OWNER_BOOTSTRAP_TOKEN }}
+          OWNER_BOOTSTRAP_PROVIDED_TOKEN: ${{ secrets.OWNER_BOOTSTRAP_PROVIDED_TOKEN }}
+          OWNER_BOOTSTRAP_EMAIL: ${{ secrets.OWNER_BOOTSTRAP_EMAIL }}
+          OWNER_BOOTSTRAP_PASSWORD: ${{ secrets.OWNER_BOOTSTRAP_PASSWORD }}
+        run: python -m backend.bootstrap_owner
