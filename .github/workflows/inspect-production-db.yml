@@ -1,0 +1,68 @@
+name: Inspect Production Database
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL driver
+        run: pip install "psycopg[binary]>=3.1,<4"
+
+      - name: Read database schema
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+
+          try:
+              with psycopg.connect(
+                  os.environ["DATABASE_URL"],
+                  connect_timeout=15
+              ) as conn:
+                  with conn.cursor() as cur:
+                      cur.execute("SET TRANSACTION READ ONLY")
+
+                      cur.execute("""
+                          SELECT version_num
+                          FROM public.alembic_version
+                      """)
+                      try:
+                          revision = cur.fetchone()
+                          print("Alembic revision:", revision[0] if revision else "EMPTY")
+                      except psycopg.errors.UndefinedTable:
+                          conn.rollback()
+                          cur.execute("SET TRANSACTION READ ONLY")
+                          print("Alembic revision: TABLE MISSING")
+
+                      cur.execute("""
+                          SELECT table_name
+                          FROM information_schema.tables
+                          WHERE table_schema = 'public'
+                            AND table_type = 'BASE TABLE'
+                          ORDER BY table_name
+                      """)
+                      print("\nPUBLIC TABLES:")
+                      for row in cur.fetchall():
+                          print("-", row[0])
+
+                      cur.execute("""
+                          SELECT table_name, column_name
+                          FROM information_schema.columns
+                          WHERE table_schema = 'public'
+                          ORDER BY table_name, ordinal_position
+                      """)
+                      print("\nTABLE COLUMNS:")
+                      for table, column in cur.fetchall():
+                          print(f"{table}.{column}")
+
+          except Exception as exc:
+              print("Inspection failed:", type(exc).__name__)
+              raise SystemExit(1)
+          PY
