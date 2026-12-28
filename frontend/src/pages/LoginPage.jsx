@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { Link, useNavigate, useLocation, Navigate } from 'react-router-dom'
-import { Eye, EyeOff, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react'
+import { Eye, EyeOff, AlertCircle, CheckCircle2, ArrowRight, ShieldCheck } from 'lucide-react'
 import Logo from '../components/Logo'
 import Button from '../components/Button'
 import { useAuth } from '../context/AuthContext'
 import { getSafeRedirectPath } from '../services/api'
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+
 export default function LoginPage() {
-  const { login, isAuthenticated, loading: authLoading } = useAuth()
+  const { refreshUser, isAuthenticated, loading: authLoading } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const redirectTo = getSafeRedirectPath(location.state?.from, '/dashboard')
@@ -16,6 +18,11 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+
+  const [mfaRequired, setMfaRequired] = useState(false)
+  const [mfaMode, setMfaMode] = useState('totp') // 'totp' | 'recovery'
+  const [mfaCode, setMfaCode] = useState('')
+  const [recoveryCode, setRecoveryCode] = useState('')
 
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -40,17 +47,73 @@ export default function LoginPage() {
       return
     }
 
+    const body = {
+      email: cleanEmail,
+      password,
+      remember_me: rememberMe,
+    }
+
+    if (mfaRequired) {
+      if (mfaMode === 'totp') {
+        const cleanTotp = mfaCode.trim()
+        if (!/^\d{6}$/.test(cleanTotp)) {
+          setError('Please enter the 6-digit authenticator code.')
+          return
+        }
+        body.mfa_code = cleanTotp
+      } else {
+        const cleanRecovery = recoveryCode.trim()
+        if (!cleanRecovery) {
+          setError('Please enter a single-use recovery code.')
+          return
+        }
+        body.recovery_code = cleanRecovery
+      }
+    }
+
     setSubmitting(true)
     try {
-      await login({
-        email: cleanEmail,
-        password,
-        remember_me: rememberMe,
+      const response = await fetch(`${API_BASE}/api/auth/login`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
       })
+
+      let payload = null
+      try {
+        payload = await response.json()
+      } catch {
+        payload = null
+      }
+
+      if (response.status === 401 && response.headers.get('X-MFA-Required')?.toLowerCase() === 'true') {
+        setMfaRequired(true)
+        setError(
+          mfaRequired
+            ? payload?.detail || 'Invalid verification code. Please try again.'
+            : 'Enter your 6-digit authenticator code or a recovery code to finish signing in.'
+        )
+        return
+      }
+
+      if (!response.ok) {
+        setError(payload?.detail || 'Unable to sign in. Please try again.')
+        return
+      }
+
+      // Never retain MFA or recovery codes in component state after success.
+      setMfaCode('')
+      setRecoveryCode('')
+      setMfaRequired(false)
+      await refreshUser()
       setSuccess('Signed in successfully. Redirecting to your workspace…')
       navigate(redirectTo, { replace: true })
-    } catch (err) {
-      setError(err.message || 'Unable to sign in. Please try again.')
+    } catch {
+      setError('Unable to reach the FirstPR server. Please check your connection and try again.')
     } finally {
       setSubmitting(false)
     }
@@ -152,6 +215,69 @@ export default function LoginPage() {
               </div>
             </div>
 
+            {mfaRequired && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                    <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                    Two-Factor Verification
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('')
+                      setMfaCode('')
+                      setRecoveryCode('')
+                      setMfaMode((prev) => (prev === 'totp' ? 'recovery' : 'totp'))
+                    }}
+                    className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+                  >
+                    {mfaMode === 'totp' ? 'Use recovery code' : 'Use authenticator code'}
+                  </button>
+                </div>
+
+                {mfaMode === 'totp' ? (
+                  <div>
+                    <label
+                      htmlFor="login-mfa-code"
+                      className="block text-xs font-medium text-zinc-300 mb-1.5"
+                    >
+                      6-digit authenticator code
+                    </label>
+                    <input
+                      id="login-mfa-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      placeholder="123456"
+                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#09090b] px-3.5 text-sm font-mono tracking-widest text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/50 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="login-recovery-code"
+                      className="block text-xs font-medium text-zinc-300 mb-1.5"
+                    >
+                      Single-use recovery code
+                    </label>
+                    <input
+                      id="login-recovery-code"
+                      type="text"
+                      autoComplete="off"
+                      value={recoveryCode}
+                      onChange={(e) => setRecoveryCode(e.target.value)}
+                      placeholder="Enter recovery code"
+                      className="h-10 w-full rounded-lg border border-white/[0.1] bg-[#09090b] px-3.5 text-sm font-mono text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/50 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="login-remember"
@@ -175,7 +301,11 @@ export default function LoginPage() {
               disabled={submitting}
               className="w-full"
             >
-              {submitting ? 'Signing in…' : 'Sign In'}
+              {submitting
+                ? 'Signing in…'
+                : mfaRequired
+                ? 'Verify & Sign In'
+                : 'Sign In'}
               {!submitting && <ArrowRight className="h-4 w-4" />}
             </Button>
           </form>

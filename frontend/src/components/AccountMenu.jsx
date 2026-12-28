@@ -8,6 +8,7 @@ import {
   FolderGit2,
   Bookmark,
   FileCode2,
+  ShieldCheck,
   LogOut,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -131,6 +132,16 @@ export default function AccountMenu({ align = 'right' }) {
               <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
               Code Suggestions
             </Link>
+            {user.role === 'owner' && (
+              <Link
+                to="/owner"
+                onClick={() => setOpen(false)}
+                className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/10 transition-colors"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                Owner Console
+              </Link>
+            )}
           </div>
 
           <div className="pt-1 border-t border-white/[0.07]">

@@ -19,13 +19,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.engine import Connection
 
+from backend.ai_service import AIMentorRateLimitError
 from backend.auth import UserPublic, get_current_user, record_owner_audit, require_owner
+from backend.rate_limit_service import SharedDBRateLimiter
 from backend.config import (
+    AI_MENTOR_ENABLED,
     APP_ENV,
     EMAIL_FROM,
     EMAIL_PROVIDER,
@@ -34,10 +37,17 @@ from backend.config import (
     SECRET_KEY,
 )
 from backend.database import (
+    bookmarked_issues,
+    code_suggestions,
+    contribution_preparations,
     email_verification_tokens,
     get_db,
     owner_audit_logs,
     owner_recovery_codes,
+    pr_preparations,
+    saved_repositories,
+    sessions,
+    suggestion_sessions,
     users,
 )
 
@@ -47,6 +57,32 @@ TOTP_PERIOD_SECONDS = 30
 TOTP_DIGITS = 6
 RECOVERY_CODE_COUNT = 8
 EMAIL_VERIFY_TTL_HOURS = 24
+
+_mfa_verify_limiter = SharedDBRateLimiter(
+    scope="owner_mfa_verify",
+    per_minute=5,
+    per_hour=15,
+)
+_recovery_consume_limiter = SharedDBRateLimiter(
+    scope="owner_recovery_consume",
+    per_minute=5,
+    per_hour=15,
+)
+_email_verify_request_limiter = SharedDBRateLimiter(
+    scope="owner_email_verify",
+    per_minute=2,
+    per_hour=5,
+)
+
+
+def _enforce_rate_limit(limiter: SharedDBRateLimiter, user_id: int, detail: str) -> None:
+    try:
+        limiter.check_and_record(user_id)
+    except AIMentorRateLimitError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +326,44 @@ class AuditLogEntry(BaseModel):
     created_at: str
 
 
+class OwnerOverviewResponse(BaseModel):
+    total_users: int
+    verified_users: int
+    active_sessions: int
+    saved_repositories: int
+    bookmarked_issues: int
+    suggestion_sessions: int
+    code_suggestions: int
+    contribution_preparations: int
+    pr_preparations: int
+    ai_mentor_enabled: bool
+    app_env: str
+    email_provider: str
+
+
+class OwnerUserDirectoryEntry(BaseModel):
+    id: int
+    full_name: str
+    email: str
+    role: str
+    email_verified: bool
+    mfa_enabled: bool
+    active_sessions: int
+    created_at: str
+
+
+class OwnerUsersResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[OwnerUserDirectoryEntry]
+
+
+class RevokeSessionsResponse(BaseModel):
+    user_id: int
+    revoked_sessions: int
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -356,6 +430,11 @@ def verify_owner_mfa(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Owner authority is required.",
         )
+    _enforce_rate_limit(
+        _mfa_verify_limiter,
+        current_user.id,
+        "Too many MFA verification attempts. Please wait and try again later.",
+    )
 
     row = (
         conn.execute(select(users.c.mfa_secret).where(users.c.id == current_user.id))
@@ -418,8 +497,18 @@ def consume_owner_recovery_code(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Owner authority is required.",
         )
+    _enforce_rate_limit(
+        _mfa_verify_limiter,
+        current_user.id,
+        "Too many MFA verification attempts. Please wait and try again later.",
+    )
 
     code_hash = _hash_secret_value(payload.code.upper())
+    _enforce_rate_limit(
+        _recovery_consume_limiter,
+        current_user.id,
+        "Too many recovery code attempts. Please wait and try again later.",
+    )
     now_iso = datetime.now(timezone.utc).isoformat()
     cur = conn.execute(
         update(owner_recovery_codes)
@@ -476,6 +565,11 @@ def request_email_verification(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+    _enforce_rate_limit(
+        _email_verify_request_limiter,
+        current_user.id,
+        "Too many email verification requests. Please wait and try again later.",
+    )
 
     raw_token = create_email_verification_token(conn, current_user.id)
     conn.commit()
@@ -541,17 +635,178 @@ def confirm_email_verification(
     return {"message": "Email verified successfully."}
 
 
+@router.get("/overview", response_model=OwnerOverviewResponse)
+def get_owner_overview(
+    _owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> OwnerOverviewResponse:
+    """Return real aggregate platform counts (sole owner with verified email & MFA only)."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    def _count(table) -> int:
+        return int(conn.execute(select(func.count()).select_from(table)).scalar_one())
+
+    verified_users = int(
+        conn.execute(
+            select(func.count()).select_from(users).where(users.c.email_verified == 1)
+        ).scalar_one()
+    )
+    active_sessions = int(
+        conn.execute(
+            select(func.count()).select_from(sessions).where(sessions.c.expires_at > now_iso)
+        ).scalar_one()
+    )
+
+    return OwnerOverviewResponse(
+        total_users=_count(users),
+        verified_users=verified_users,
+        active_sessions=active_sessions,
+        saved_repositories=_count(saved_repositories),
+        bookmarked_issues=_count(bookmarked_issues),
+        suggestion_sessions=_count(suggestion_sessions),
+        code_suggestions=_count(code_suggestions),
+        contribution_preparations=_count(contribution_preparations),
+        pr_preparations=_count(pr_preparations),
+        ai_mentor_enabled=bool(AI_MENTOR_ENABLED),
+        app_env=APP_ENV,
+        email_provider=EMAIL_PROVIDER,
+    )
+
+
+@router.get("/users", response_model=OwnerUsersResponse)
+def list_owner_users(
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    role: str | None = Query(default=None, pattern="^(user|admin|owner)$"),
+    search: str | None = Query(default=None, max_length=100),
+    _owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> OwnerUsersResponse:
+    """Return a paginated, read-only user directory without secrets or password hashes."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conditions = []
+    if role:
+        conditions.append(users.c.role == role)
+    if search and search.strip():
+        needle = f"%{search.strip().lower()}%"
+        conditions.append(
+            or_(
+                func.lower(users.c.email).like(needle),
+                func.lower(users.c.full_name).like(needle),
+            )
+        )
+
+    count_stmt = select(func.count()).select_from(users)
+    data_stmt = (
+        select(
+            users.c.id,
+            users.c.full_name,
+            users.c.email,
+            users.c.role,
+            users.c.email_verified,
+            users.c.mfa_enabled,
+            users.c.created_at,
+        )
+        .order_by(users.c.id.asc())
+        .limit(limit)
+        .offset(offset)
+    )
+    if conditions:
+        count_stmt = count_stmt.where(*conditions)
+        data_stmt = data_stmt.where(*conditions)
+
+    total = int(conn.execute(count_stmt).scalar_one())
+    rows = conn.execute(data_stmt).mappings().all()
+
+    user_ids = [int(r["id"]) for r in rows]
+    session_counts: dict[int, int] = {}
+    if user_ids:
+        sc_rows = (
+            conn.execute(
+                select(sessions.c.user_id, func.count().label("cnt"))
+                .where(sessions.c.user_id.in_(user_ids), sessions.c.expires_at > now_iso)
+                .group_by(sessions.c.user_id)
+            )
+            .mappings()
+            .all()
+        )
+        session_counts = {int(sr["user_id"]): int(sr["cnt"]) for sr in sc_rows}
+
+    return OwnerUsersResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        items=[
+            OwnerUserDirectoryEntry(
+                id=int(r["id"]),
+                full_name=r["full_name"],
+                email=r["email"],
+                role=str(r["role"]),
+                email_verified=bool(r["email_verified"]),
+                mfa_enabled=bool(r["mfa_enabled"]),
+                active_sessions=session_counts.get(int(r["id"]), 0),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ],
+    )
+
+
+@router.post("/users/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)
+def revoke_user_sessions(
+    user_id: int,
+    owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> RevokeSessionsResponse:
+    """Revoke all active sessions for a user without altering roles or deleting accounts."""
+    if user_id < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user ID.",
+        )
+
+    target = conn.execute(select(users.c.id).where(users.c.id == user_id)).first()
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    cur = conn.execute(delete(sessions).where(sessions.c.user_id == user_id))
+    revoked = int(cur.rowcount or 0)
+    record_owner_audit(
+        conn,
+        actor_user_id=owner.id,
+        action="owner.user.sessions_revoked",
+        target_type="user",
+        target_id=str(user_id),
+        metadata={"revoked_sessions": revoked},
+    )
+    conn.commit()
+    return RevokeSessionsResponse(user_id=user_id, revoked_sessions=revoked)
+
+
 @router.get("/audit-logs", response_model=list[AuditLogEntry])
 def list_owner_audit_logs(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    action: str | None = Query(default=None, max_length=120),
+    actor_user_id: int | None = Query(default=None, ge=1),
     _owner: UserPublic = Depends(require_owner),
     conn: Connection = Depends(get_db),
 ) -> list[AuditLogEntry]:
-    """Return immutable owner audit log entries (sole owner with verified email & MFA only)."""
+    """Return immutable owner audit log entries with pagination and filtering."""
+    stmt = select(owner_audit_logs)
+    if action and action.strip():
+        stmt = stmt.where(owner_audit_logs.c.action == action.strip())
+    if actor_user_id is not None:
+        stmt = stmt.where(owner_audit_logs.c.actor_user_id == actor_user_id)
+
     rows = (
         conn.execute(
-            select(owner_audit_logs)
-            .order_by(owner_audit_logs.c.created_at.desc(), owner_audit_logs.c.id.desc())
-            .limit(100)
+            stmt.order_by(owner_audit_logs.c.created_at.desc(), owner_audit_logs.c.id.desc())
+            .limit(limit)
+            .offset(offset)
         )
         .mappings()
         .all()

@@ -707,3 +707,91 @@ export function saveChecklistState(state) {
     // Ignore storage errors
   }
 }
+
+/**
+ * Owner Control Center API helpers (backend require_owner() is authoritative)
+ */
+export function fetchOwnerOverview({ signal } = {}) {
+  return apiRequest('/api/owner/overview', {
+    method: 'GET',
+    notifyOn401: true,
+    signal,
+  })
+}
+
+export function fetchOwnerUsers({ limit = 25, offset = 0, role = '', search = '', signal } = {}) {
+  const params = new URLSearchParams()
+  params.set('limit', String(limit))
+  params.set('offset', String(offset))
+  if (role) params.set('role', role)
+  if (search.trim()) params.set('search', search.trim())
+  return apiRequest(`/api/owner/users?${params.toString()}`, {
+    method: 'GET',
+    notifyOn401: true,
+    signal,
+  })
+}
+
+export function revokeOwnerUserSessions(userId) {
+  return apiRequest(`/api/owner/users/${encodeURIComponent(userId)}/revoke-sessions`, {
+    method: 'POST',
+    notifyOn401: true,
+  })
+}
+
+export function fetchOwnerAuditLogs({
+  limit = 50,
+  offset = 0,
+  action = '',
+  actorUserId = '',
+  signal,
+} = {}) {
+  const params = new URLSearchParams()
+  params.set('limit', String(limit))
+  params.set('offset', String(offset))
+  if (action.trim()) params.set('action', action.trim())
+  if (String(actorUserId).trim()) params.set('actor_user_id', String(actorUserId).trim())
+  return apiRequest(`/api/owner/audit-logs?${params.toString()}`, {
+    method: 'GET',
+    notifyOn401: true,
+    signal,
+  })
+}
+
+export function enrollOwnerMfa() {
+  return apiRequest('/api/owner/mfa/enroll', {
+    method: 'POST',
+    notifyOn401: true,
+  })
+}
+
+export function verifyOwnerMfa({ code }) {
+  return apiRequest('/api/owner/mfa/verify', {
+    method: 'POST',
+    notifyOn401: true,
+    body: { code },
+  })
+}
+
+export function consumeOwnerRecoveryCode({ code }) {
+  return apiRequest('/api/owner/recovery/consume', {
+    method: 'POST',
+    notifyOn401: true,
+    body: { code },
+  })
+}
+
+export function requestOwnerEmailVerification() {
+  return apiRequest('/api/owner/email/request-verification', {
+    method: 'POST',
+    notifyOn401: true,
+  })
+}
+
+export function fetchServiceHealth({ signal } = {}) {
+  return apiRequest('/health', { method: 'GET', signal })
+}
+
+export function fetchServiceReadiness({ signal } = {}) {
+  return apiRequest('/ready', { method: 'GET', signal })
+}

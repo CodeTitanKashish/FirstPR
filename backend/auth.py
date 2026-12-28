@@ -32,7 +32,16 @@ from backend.config import (
     SESSION_MAX_AGE_DAYS,
     SESSION_REMEMBER_ME_DAYS,
 )
-from backend.database import get_db, owner_audit_logs, password_reset_tokens, sessions, users
+from backend.ai_service import AIMentorRateLimitError
+from backend.database import (
+    get_db,
+    owner_audit_logs,
+    owner_recovery_codes,
+    password_reset_tokens,
+    sessions,
+    users,
+)
+from backend.rate_limit_service import SharedDBRateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +158,8 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(..., min_length=1, max_length=128)
     remember_me: bool = False
+    mfa_code: str | None = Field(default=None, max_length=64)
+    recovery_code: str | None = Field(default=None, max_length=64)
 
     @field_validator("email")
     @classmethod
@@ -357,13 +368,25 @@ def register_user(
     )
 
 
+_owner_login_mfa_limiter = SharedDBRateLimiter(
+    scope="owner_login_mfa",
+    per_minute=5,
+    per_hour=15,
+)
+
+
 @router.post("/login", response_model=UserPublic)
 def login_user(
     payload: LoginRequest,
+    request: Request,
     response: Response,
     conn: Connection = Depends(get_db),
 ) -> UserPublic:
-    """Authenticate an existing user and issue a secure HttpOnly session cookie."""
+    """Authenticate an existing user and issue a secure HttpOnly session cookie.
+
+    For an owner account with MFA enabled, a valid TOTP code or unused single-use
+    recovery code is required before any session is created.
+    """
     row = (
         conn.execute(
             select(
@@ -374,6 +397,7 @@ def login_user(
                 users.c.role,
                 users.c.email_verified,
                 users.c.mfa_enabled,
+                users.c.mfa_secret,
                 users.c.created_at,
             ).where(users.c.email == payload.email)
         )
@@ -395,6 +419,93 @@ def login_user(
     except (VerifyMismatchError, VerificationError, InvalidHashError) as exc:
         raise invalid_exc from exc
 
+    user_id = int(row["id"])
+
+    # Second-factor challenge for owner accounts with MFA enabled.
+    # Normal users and not-yet-enrolled owners retain standard password login.
+    if str(row["role"]) == "owner" and bool(row["mfa_enabled"]) and row["mfa_secret"]:
+        mfa_code = (payload.mfa_code or "").strip()
+        recovery_code = (payload.recovery_code or "").strip()
+        if not mfa_code and not recovery_code:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="MFA verification code required.",
+                headers={"X-MFA-Required": "true"},
+            )
+
+        try:
+            _owner_login_mfa_limiter.check_and_record(user_id)
+        except AIMentorRateLimitError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many MFA verification attempts. Please wait and try again later.",
+            ) from exc
+
+        from backend.owner_router import _hash_secret_value, verify_totp_code
+
+        ip_key = _client_ip_key(request)
+        if mfa_code:
+            if not verify_totp_code(str(row["mfa_secret"]), mfa_code):
+                record_owner_audit(
+                    conn,
+                    actor_user_id=user_id,
+                    action="owner.login.mfa_failed",
+                    target_type="user",
+                    target_id=str(user_id),
+                    ip_address=ip_key,
+                )
+                conn.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid MFA verification code.",
+                    headers={"X-MFA-Required": "true"},
+                )
+            record_owner_audit(
+                conn,
+                actor_user_id=user_id,
+                action="owner.login.mfa_verified",
+                target_type="user",
+                target_id=str(user_id),
+                ip_address=ip_key,
+            )
+            conn.commit()
+        else:
+            code_hash = _hash_secret_value(recovery_code.upper())
+            now_iso = _utc_now().isoformat()
+            cur = conn.execute(
+                update(owner_recovery_codes)
+                .where(
+                    owner_recovery_codes.c.user_id == user_id,
+                    owner_recovery_codes.c.code_hash == code_hash,
+                    owner_recovery_codes.c.used_at.is_(None),
+                )
+                .values(used_at=now_iso)
+            )
+            if cur.rowcount != 1:
+                record_owner_audit(
+                    conn,
+                    actor_user_id=user_id,
+                    action="owner.login.recovery_failed",
+                    target_type="user",
+                    target_id=str(user_id),
+                    ip_address=ip_key,
+                )
+                conn.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or already-used recovery code.",
+                    headers={"X-MFA-Required": "true"},
+                )
+            record_owner_audit(
+                conn,
+                actor_user_id=user_id,
+                action="owner.login.recovery_consumed",
+                target_type="user",
+                target_id=str(user_id),
+                ip_address=ip_key,
+            )
+            conn.commit()
+
     # Rehash automatically if Argon2 parameters are strengthened in the future.
     if _password_hasher.check_needs_rehash(row["password_hash"]):
         new_hash = _password_hasher.hash(payload.password)
@@ -407,7 +518,7 @@ def login_user(
 
     raw_token, max_age_seconds = _create_session(
         conn,
-        user_id=int(row["id"]),
+        user_id=user_id,
         remember_me=payload.remember_me,
     )
     _set_session_cookie(response, raw_token, max_age_seconds)
