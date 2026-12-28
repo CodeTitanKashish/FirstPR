@@ -33,12 +33,12 @@ from backend.config import (
 )
 from backend.rate_limit_service import SharedDBRateLimiter
 from backend.github_service import (
-    DEFAULT_HEADERS,
     REQUEST_TIMEOUT,
     GitHubServiceError,
     fetch_repository_languages,
     fetch_repository_metadata,
     fetch_repository_readme,
+    get_github_headers,
 )
 from backend.issue_finder import fetch_issue_by_number
 
@@ -161,7 +161,7 @@ async def _fetch_optional_repo_context(owner: str, repo: str) -> RepoContextInpu
     """Fetch public repo metadata, languages, and README excerpt. Soft-fails on error."""
     try:
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:

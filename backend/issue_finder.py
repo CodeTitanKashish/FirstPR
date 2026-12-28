@@ -4,13 +4,15 @@ from urllib.parse import quote
 import httpx
 
 from backend.github_service import (
-    DEFAULT_HEADERS,
     GITHUB_API_BASE,
     REQUEST_TIMEOUT,
-    GitHubNetworkError,
     GitHubServiceError,
     _check_response_errors,
+    _dedupe_async,
+    _get_with_safe_retry,
+    get_github_headers,
     issue_cache,
+    issue_list_cache,
 )
 
 # Label commonly used across open-source GitHub repositories for newcomers.
@@ -84,59 +86,69 @@ async def find_repository_issues(
         )
 
     applied_labels = _build_label_filter(label, beginner_friendly)
+    list_cache_key = (
+        clean_owner.lower(),
+        clean_repo.lower(),
+        tuple(sorted(lbl.lower() for lbl in applied_labels)),
+        per_page,
+    )
+    hit, cached = issue_list_cache.get(list_cache_key)
+    if hit:
+        return cached
 
-    # GitHub's /issues endpoint also returns pull requests. Fetching a slightly
-    # larger batch (up to GitHub's max of 100) lets us filter out PRs while
-    # still returning up to `per_page` real issues.
-    params: dict[str, Any] = {
-        "state": "open",
-        "per_page": min(100, per_page * 2),
-        "sort": "updated",
-        "direction": "desc",
-    }
-    if applied_labels:
-        params["labels"] = ",".join(applied_labels)
+    async def _do_fetch_list() -> dict[str, Any]:
+        # GitHub's /issues endpoint also returns pull requests. Fetching a slightly
+        # larger batch (up to GitHub's max of 100) lets us filter out PRs while
+        # still returning up to `per_page` real issues.
+        params: dict[str, Any] = {
+            "state": "open",
+            "per_page": min(100, per_page * 2),
+            "sort": "updated",
+            "direction": "desc",
+        }
+        if applied_labels:
+            params["labels"] = ",".join(applied_labels)
 
-    url = f"{GITHUB_API_BASE}/repos/{quote(clean_owner, safe='')}/{quote(clean_repo, safe='')}/issues"
+        url = f"{GITHUB_API_BASE}/repos/{quote(clean_owner, safe='')}/{quote(clean_repo, safe='')}/issues"
 
-    async with httpx.AsyncClient(
-        headers=DEFAULT_HEADERS,
-        timeout=REQUEST_TIMEOUT,
-        follow_redirects=True,
-    ) as client:
-        try:
-            response = await client.get(url, params=params)
-        except httpx.TimeoutException as exc:
-            raise GitHubNetworkError(
-                "Request to GitHub timed out while fetching repository issues.",
-                status_code=504,
-            ) from exc
-        except httpx.RequestError as exc:
-            raise GitHubNetworkError(
-                f"Network error while fetching repository issues: {exc}"
-            ) from exc
+        async with httpx.AsyncClient(
+            headers=get_github_headers(),
+            timeout=REQUEST_TIMEOUT,
+            follow_redirects=True,
+        ) as client:
+            response = await _get_with_safe_retry(
+                client,
+                url,
+                params=params,
+                timeout_message="Request to GitHub timed out while fetching repository issues.",
+                network_error_prefix="Network error while fetching repository issues",
+            )
 
-    _check_response_errors(response, clean_owner, clean_repo)
+        _check_response_errors(response, clean_owner, clean_repo)
 
-    raw_items = response.json()
-    if not isinstance(raw_items, list):
-        raise GitHubServiceError(
-            f"Unexpected response format from GitHub for '{clean_owner}/{clean_repo}' issues."
-        )
+        raw_items = response.json()
+        if not isinstance(raw_items, list):
+            raise GitHubServiceError(
+                f"Unexpected response format from GitHub for '{clean_owner}/{clean_repo}' issues."
+            )
 
-    # Exclude pull requests (GitHub marks them with a 'pull_request' key).
-    issues = [
-        _format_issue(item)
-        for item in raw_items
-        if isinstance(item, dict) and "pull_request" not in item
-    ][:per_page]
+        # Exclude pull requests (GitHub marks them with a 'pull_request' key).
+        issues = [
+            _format_issue(item)
+            for item in raw_items
+            if isinstance(item, dict) and "pull_request" not in item
+        ][:per_page]
 
-    return {
-        "repository": f"{clean_owner}/{clean_repo}",
-        "applied_labels": applied_labels,
-        "count": len(issues),
-        "issues": issues,
-    }
+        result = {
+            "repository": f"{clean_owner}/{clean_repo}",
+            "applied_labels": applied_labels,
+            "count": len(issues),
+            "issues": issues,
+        }
+        issue_list_cache.set(list_cache_key, result)
+        return result
+
+    return await _dedupe_async(("issue_list", list_cache_key), _do_fetch_list)
 
 
 async def fetch_issue_by_number(
@@ -171,48 +183,46 @@ async def fetch_issue_by_number(
     if hit:
         return cached
 
-    url = (
-        f"{GITHUB_API_BASE}/repos/"
-        f"{quote(clean_owner, safe='')}/"
-        f"{quote(clean_repo, safe='')}/issues/{issue_number}"
-    )
-
-    async with httpx.AsyncClient(
-        headers=DEFAULT_HEADERS,
-        timeout=REQUEST_TIMEOUT,
-        follow_redirects=True,
-    ) as client:
-        try:
-            response = await client.get(url)
-        except httpx.TimeoutException as exc:
-            raise GitHubNetworkError(
-                "Request to GitHub timed out while fetching the issue.",
-                status_code=504,
-            ) from exc
-        except httpx.RequestError as exc:
-            raise GitHubNetworkError(
-                f"Network error while fetching the issue: {exc}"
-            ) from exc
-
-    _check_response_errors(response, clean_owner, clean_repo)
-
-    raw_issue = response.json()
-    if not isinstance(raw_issue, dict):
-        raise GitHubServiceError(
-            f"Unexpected response format from GitHub for '{clean_owner}/{clean_repo}#{issue_number}'."
+    async def _do_fetch_issue() -> dict[str, Any]:
+        url = (
+            f"{GITHUB_API_BASE}/repos/"
+            f"{quote(clean_owner, safe='')}/"
+            f"{quote(clean_repo, safe='')}/issues/{issue_number}"
         )
 
-    # GitHub returns pull requests on the /issues/{number} endpoint too.
-    if "pull_request" in raw_issue:
-        raise GitHubServiceError(
-            f"#{issue_number} in '{clean_owner}/{clean_repo}' is a pull request, not an issue.",
-            status_code=400,
-        )
+        async with httpx.AsyncClient(
+            headers=get_github_headers(),
+            timeout=REQUEST_TIMEOUT,
+            follow_redirects=True,
+        ) as client:
+            response = await _get_with_safe_retry(
+                client,
+                url,
+                timeout_message="Request to GitHub timed out while fetching the issue.",
+                network_error_prefix="Network error while fetching the issue",
+            )
 
-    formatted = _format_issue(raw_issue)
-    formatted["owner"] = clean_owner
-    formatted["repo"] = clean_repo
-    formatted["repository"] = f"{clean_owner}/{clean_repo}"
-    formatted["state"] = str(raw_issue.get("state", "unknown"))
-    issue_cache.set(cache_key, formatted)
-    return formatted
+        _check_response_errors(response, clean_owner, clean_repo)
+
+        raw_issue = response.json()
+        if not isinstance(raw_issue, dict):
+            raise GitHubServiceError(
+                f"Unexpected response format from GitHub for '{clean_owner}/{clean_repo}#{issue_number}'."
+            )
+
+        # GitHub returns pull requests on the /issues/{number} endpoint too.
+        if "pull_request" in raw_issue:
+            raise GitHubServiceError(
+                f"#{issue_number} in '{clean_owner}/{clean_repo}' is a pull request, not an issue.",
+                status_code=400,
+            )
+
+        formatted = _format_issue(raw_issue)
+        formatted["owner"] = clean_owner
+        formatted["repo"] = clean_repo
+        formatted["repository"] = f"{clean_owner}/{clean_repo}"
+        formatted["state"] = str(raw_issue.get("state", "unknown"))
+        issue_cache.set(cache_key, formatted)
+        return formatted
+
+    return await _dedupe_async(("issue", cache_key), _do_fetch_issue)

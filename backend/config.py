@@ -124,6 +124,10 @@ EMAIL_VERIFY_URL_BASE = os.getenv("EMAIL_VERIFY_URL_BASE", "").strip().rstrip("/
 PASSWORD_RESET_URL_BASE = os.getenv("PASSWORD_RESET_URL_BASE", "").strip().rstrip("/")
 PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "30"))
 
+# Optional server-side GitHub token (never exposed to frontend or required for public access).
+# Raises GitHub REST API rate limit from 60 req/hr/IP (unauthenticated) to 5,000 req/hr.
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
+
 
 def validate_production_config(
     *,

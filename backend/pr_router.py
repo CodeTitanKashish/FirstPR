@@ -35,9 +35,9 @@ from backend.database import (
     pr_preparations,
 )
 from backend.github_service import (
-    DEFAULT_HEADERS,
     REQUEST_TIMEOUT,
     GitHubServiceError,
+    get_github_headers,
 )
 from backend.pr_schemas import (
     CreatePRPreparationRequest,
@@ -411,7 +411,7 @@ async def create_pr_preparation(
     create_records = [r for r in file_records if r["change_type"] == "create"]
     try:
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:

@@ -54,9 +54,9 @@ from backend.database import (
     suggestion_sessions,
 )
 from backend.github_service import (
-    DEFAULT_HEADERS,
     REQUEST_TIMEOUT,
     GitHubServiceError,
+    get_github_headers,
 )
 from backend.repo_content_service import (
     fetch_files_for_context,
@@ -376,7 +376,7 @@ async def prepare_contribution(
     create_records = [r for r in file_records if r["change_type"] == "create"]
     try:
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:

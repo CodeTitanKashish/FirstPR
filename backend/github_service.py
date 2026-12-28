@@ -1,16 +1,18 @@
-from urllib.parse import quote
-
+import asyncio
 import base64
 import copy
 import logging
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 from urllib.parse import quote, urlparse
 
 import httpx
+
+from backend.config import GITHUB_TOKEN
 
 logger = logging.getLogger(__name__)
 
@@ -20,23 +22,49 @@ GITHUB_API_BASE = "https://api.github.com"
 # Maximum time (in seconds) to wait for a response from GitHub.
 REQUEST_TIMEOUT = 10.0
 
-# Short-lived in-memory cache settings (respects GitHub's 60 req/hr unauthenticated limit).
+# Safe transient retry settings (never retries 403/404/429).
+TRANSIENT_RETRY_STATUS_CODES = frozenset({502, 503, 504})
+TRANSIENT_MAX_RETRIES = 1
+TRANSIENT_RETRY_DELAY_SECONDS = 0.25
+
+# Short-lived in-memory cache settings (respects GitHub's rate limits).
 METADATA_CACHE_TTL_SECONDS = 180
 LANGUAGES_CACHE_TTL_SECONDS = 300
 README_CACHE_TTL_SECONDS = 300
 ISSUE_CACHE_TTL_SECONDS = 120
+ISSUE_LIST_CACHE_TTL_SECONDS = 120
 
 METADATA_CACHE_MAX_ENTRIES = 100
 LANGUAGES_CACHE_MAX_ENTRIES = 100
 README_CACHE_MAX_ENTRIES = 100
 ISSUE_CACHE_MAX_ENTRIES = 200
+ISSUE_LIST_CACHE_MAX_ENTRIES = 100
 
-# Recommended headers for the public GitHub REST API.
+# Recommended headers for the public GitHub REST API (never contains secrets).
 DEFAULT_HEADERS = {
     "Accept": "application/vnd.github+json",
     "User-Agent": "FirstPR-APEX_HAYES/0.1.0",
     "X-GitHub-Api-Version": "2022-11-28",
 }
+
+
+def get_github_headers(*, token: str | None = None) -> dict[str, str]:
+    """Return GitHub API request headers, attaching Bearer auth only when configured."""
+    headers = dict(DEFAULT_HEADERS)
+    resolved_token = (GITHUB_TOKEN if token is None else token).strip()
+    if resolved_token:
+        headers["Authorization"] = f"Bearer {resolved_token}"
+    return headers
+
+
+def _scrub_github_token(text: str, *, token: str | None = None) -> str:
+    """Redact any accidental occurrence of the configured GitHub token."""
+    if not text:
+        return ""
+    resolved_token = (GITHUB_TOKEN if token is None else token).strip()
+    if resolved_token and resolved_token in text:
+        return text.replace(resolved_token, "[REDACTED]")
+    return text
 
 
 class ShortTTLCache:
@@ -83,6 +111,70 @@ metadata_cache = ShortTTLCache(METADATA_CACHE_TTL_SECONDS, METADATA_CACHE_MAX_EN
 languages_cache = ShortTTLCache(LANGUAGES_CACHE_TTL_SECONDS, LANGUAGES_CACHE_MAX_ENTRIES)
 readme_cache = ShortTTLCache(README_CACHE_TTL_SECONDS, README_CACHE_MAX_ENTRIES)
 issue_cache = ShortTTLCache(ISSUE_CACHE_TTL_SECONDS, ISSUE_CACHE_MAX_ENTRIES)
+issue_list_cache = ShortTTLCache(ISSUE_LIST_CACHE_TTL_SECONDS, ISSUE_LIST_CACHE_MAX_ENTRIES)
+
+_inflight_lock = Lock()
+_inflight_tasks: dict[tuple[Any, ...], asyncio.Task[Any]] = {}
+
+
+async def _dedupe_async(key: tuple[Any, ...], factory: Callable[[], Awaitable[Any]]) -> Any:
+    """Coalesce concurrent identical async GitHub calls into a single upstream request."""
+    loop = asyncio.get_running_loop()
+    task_key = (id(loop), key)
+    owner = False
+    with _inflight_lock:
+        task = _inflight_tasks.get(task_key)
+        if task is None or task.done():
+            task = asyncio.create_task(factory())
+            _inflight_tasks[task_key] = task
+            owner = True
+    try:
+        result = await asyncio.shield(task)
+        return copy.deepcopy(result)
+    finally:
+        if owner:
+            with _inflight_lock:
+                if _inflight_tasks.get(task_key) is task:
+                    del _inflight_tasks[task_key]
+
+
+async def _get_with_safe_retry(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    timeout_message: str,
+    network_error_prefix: str,
+) -> httpx.Response:
+    """Execute a GET request with at most one retry for transient 5xx/connect errors.
+
+    Never retries 403, 404, or 429 rate-limit responses. Redacts tokens from error messages.
+    """
+    attempts = TRANSIENT_MAX_RETRIES + 1
+    for attempt in range(attempts):
+        try:
+            if params is not None:
+                response = await client.get(url, params=params)
+            else:
+                response = await client.get(url)
+        except httpx.TimeoutException as exc:
+            if attempt + 1 < attempts:
+                await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
+                continue
+            raise GitHubNetworkError(timeout_message, status_code=504) from exc
+        except httpx.RequestError as exc:
+            if attempt + 1 < attempts:
+                await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
+                continue
+            safe_err = _scrub_github_token(str(exc))
+            raise GitHubNetworkError(f"{network_error_prefix}: {safe_err}") from exc
+
+        if response.status_code in TRANSIENT_RETRY_STATUS_CODES and attempt + 1 < attempts:
+            await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
+            continue
+        return response
+
+    raise GitHubNetworkError(timeout_message, status_code=504)
 
 
 def clear_github_caches() -> None:
@@ -91,6 +183,9 @@ def clear_github_caches() -> None:
     languages_cache.clear()
     readme_cache.clear()
     issue_cache.clear()
+    issue_list_cache.clear()
+    with _inflight_lock:
+        _inflight_tasks.clear()
 
 
 class GitHubServiceError(Exception):
@@ -142,10 +237,15 @@ def _parse_int_header(headers: httpx.Headers, name: str) -> int | None:
 
 def _extract_rate_limit_info(response: httpx.Response) -> dict[str, int | None]:
     """Read sanitized numeric GitHub rate-limit headers only."""
+    reset_at = _parse_int_header(response.headers, "X-RateLimit-Reset")
+    if reset_at is None:
+        retry_after = _parse_int_header(response.headers, "Retry-After")
+        if retry_after is not None:
+            reset_at = int(time.time()) + retry_after
     return {
         "limit": _parse_int_header(response.headers, "X-RateLimit-Limit"),
         "remaining": _parse_int_header(response.headers, "X-RateLimit-Remaining"),
-        "reset_at": _parse_int_header(response.headers, "X-RateLimit-Reset"),
+        "reset_at": reset_at,
     }
 
 
@@ -190,8 +290,13 @@ def _check_response_errors(response: httpx.Response, owner: str, repo: str) -> N
             rate_info["reset_at"],
         )
         reset_hint = _format_reset_message(rate_info["reset_at"])
+        mode_hint = (
+            "for authenticated requests"
+            if GITHUB_TOKEN.strip()
+            else "for unauthenticated requests"
+        )
         raise GitHubRateLimitError(
-            "GitHub API rate limit exceeded for unauthenticated requests."
+            f"GitHub API rate limit exceeded {mode_hint}."
             f"{reset_hint} Please wait and try again later.",
             limit=rate_info["limit"],
             remaining=rate_info["remaining"],
@@ -211,29 +316,26 @@ async def fetch_repository_metadata(
     owner: str,
     repo: str,
 ) -> dict[str, Any]:
-    """Fetch core repository metadata from GitHub with short-lived caching."""
+    """Fetch core repository metadata from GitHub with short-lived caching and deduplication."""
     cache_key = (owner.strip().lower(), repo.strip().lower())
     hit, cached = metadata_cache.get(cache_key)
     if hit:
         return cached
 
-    url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
-    try:
-        response = await client.get(url)
-    except httpx.TimeoutException as exc:
-        raise GitHubNetworkError(
-            "Request to GitHub timed out while fetching repository metadata.",
-            status_code=504,
-        ) from exc
-    except httpx.RequestError as exc:
-        raise GitHubNetworkError(
-            f"Network error while contacting GitHub: {exc}"
-        ) from exc
+    async def _do_fetch() -> dict[str, Any]:
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}"
+        response = await _get_with_safe_retry(
+            client,
+            url,
+            timeout_message="Request to GitHub timed out while fetching repository metadata.",
+            network_error_prefix="Network error while contacting GitHub",
+        )
+        _check_response_errors(response, owner, repo)
+        data = response.json()
+        metadata_cache.set(cache_key, data)
+        return data
 
-    _check_response_errors(response, owner, repo)
-    data = response.json()
-    metadata_cache.set(cache_key, data)
-    return data
+    return await _dedupe_async(("metadata", cache_key), _do_fetch)
 
 
 async def fetch_repository_languages(
@@ -247,23 +349,20 @@ async def fetch_repository_languages(
     if hit:
         return cached
 
-    url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/languages"
-    try:
-        response = await client.get(url)
-    except httpx.TimeoutException as exc:
-        raise GitHubNetworkError(
-            "Request to GitHub timed out while fetching repository languages.",
-            status_code=504,
-        ) from exc
-    except httpx.RequestError as exc:
-        raise GitHubNetworkError(
-            f"Network error while fetching repository languages: {exc}"
-        ) from exc
+    async def _do_fetch() -> dict[str, int]:
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/languages"
+        response = await _get_with_safe_retry(
+            client,
+            url,
+            timeout_message="Request to GitHub timed out while fetching repository languages.",
+            network_error_prefix="Network error while fetching repository languages",
+        )
+        _check_response_errors(response, owner, repo)
+        data = response.json()
+        languages_cache.set(cache_key, data)
+        return data
 
-    _check_response_errors(response, owner, repo)
-    data = response.json()
-    languages_cache.set(cache_key, data)
-    return data
+    return await _dedupe_async(("languages", cache_key), _do_fetch)
 
 
 async def fetch_repository_readme(
@@ -277,43 +376,41 @@ async def fetch_repository_readme(
     if hit:
         return cached
 
-    url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/readme"
-    try:
-        response = await client.get(url)
-    except httpx.TimeoutException as exc:
-        raise GitHubNetworkError(
-            "Request to GitHub timed out while fetching README.",
-            status_code=504,
-        ) from exc
-    except httpx.RequestError as exc:
-        raise GitHubNetworkError(
-            f"Network error while fetching README: {exc}"
-        ) from exc
+    async def _do_fetch() -> str | None:
+        url = f"{GITHUB_API_BASE}/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/readme"
+        response = await _get_with_safe_retry(
+            client,
+            url,
+            timeout_message="Request to GitHub timed out while fetching README.",
+            network_error_prefix="Network error while fetching README",
+        )
 
-    # A repository is still valid even if it does not have a README file.
-    if response.status_code == 404:
-        readme_cache.set(cache_key, None)
-        return None
+        # A repository is still valid even if it does not have a README file.
+        if response.status_code == 404:
+            readme_cache.set(cache_key, None)
+            return None
 
-    _check_response_errors(response, owner, repo)
+        _check_response_errors(response, owner, repo)
 
-    payload = response.json()
-    encoded_content = payload.get("content")
-    encoding = payload.get("encoding")
+        payload = response.json()
+        encoded_content = payload.get("content")
+        encoding = payload.get("encoding")
 
-    if not encoded_content:
-        readme_cache.set(cache_key, None)
-        return None
+        if not encoded_content:
+            readme_cache.set(cache_key, None)
+            return None
 
-    if encoding == "base64":
-        decoded_bytes = base64.b64decode(encoded_content)
-        decoded = decoded_bytes.decode("utf-8", errors="replace")
-        readme_cache.set(cache_key, decoded)
-        return decoded
+        if encoding == "base64":
+            decoded_bytes = base64.b64decode(encoded_content)
+            decoded = decoded_bytes.decode("utf-8", errors="replace")
+            readme_cache.set(cache_key, decoded)
+            return decoded
 
-    result = str(encoded_content)
-    readme_cache.set(cache_key, result)
-    return result
+        result = str(encoded_content)
+        readme_cache.set(cache_key, result)
+        return result
+
+    return await _dedupe_async(("readme", cache_key), _do_fetch)
 
 
 async def get_repository_details(owner: str, repo: str) -> dict[str, Any]:
@@ -330,7 +427,7 @@ async def get_repository_details(owner: str, repo: str) -> dict[str, Any]:
     # follow_redirects=True ensures renamed repositories (like tiangolo/fastapi
     # -> fastapi/fastapi) still resolve automatically.
     async with httpx.AsyncClient(
-        headers=DEFAULT_HEADERS,
+        headers=get_github_headers(),
         timeout=REQUEST_TIMEOUT,
         follow_redirects=True,
     ) as client:

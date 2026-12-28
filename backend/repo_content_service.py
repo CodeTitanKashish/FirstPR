@@ -24,12 +24,13 @@ import httpx
 from pydantic import BaseModel, Field
 
 from backend.github_service import (
-    DEFAULT_HEADERS,
     GITHUB_API_BASE,
     REQUEST_TIMEOUT,
     GitHubNetworkError,
     GitHubRateLimitError,
     GitHubServiceError,
+    _scrub_github_token,
+    get_github_headers,
 )
 
 # ---------------------------------------------------------------------------
@@ -771,7 +772,7 @@ async def resolve_commit_sha(
             response = await _send(client)
         else:
             async with httpx.AsyncClient(
-                headers=DEFAULT_HEADERS,
+                headers=get_github_headers(),
                 timeout=REQUEST_TIMEOUT,
                 follow_redirects=True,
             ) as local_client:
@@ -783,7 +784,7 @@ async def resolve_commit_sha(
         ) from exc
     except httpx.RequestError as exc:
         raise GitHubNetworkError(
-            f"Network error while resolving commit SHA: {exc}"
+            f"Network error while resolving commit SHA: {_scrub_github_token(str(exc))}"
         ) from exc
 
     _check_scoped_response_errors(
@@ -837,7 +838,7 @@ async def fetch_repository_tree(
                 response = await _send(client)
             else:
                 async with httpx.AsyncClient(
-                    headers=DEFAULT_HEADERS,
+                    headers=get_github_headers(),
                     timeout=REQUEST_TIMEOUT,
                     follow_redirects=True,
                 ) as local_client:
@@ -849,7 +850,7 @@ async def fetch_repository_tree(
             ) from exc
         except httpx.RequestError as exc:
             raise GitHubNetworkError(
-                f"Network error while fetching repository tree: {exc}"
+                f"Network error while fetching repository tree: {_scrub_github_token(str(exc))}"
             ) from exc
 
         _check_scoped_response_errors(
@@ -944,7 +945,7 @@ async def fetch_file_at_commit(
             response = await _send(client)
         else:
             async with httpx.AsyncClient(
-                headers=DEFAULT_HEADERS,
+                headers=get_github_headers(),
                 timeout=REQUEST_TIMEOUT,
                 follow_redirects=True,
             ) as local_client:
@@ -956,7 +957,7 @@ async def fetch_file_at_commit(
         ) from exc
     except httpx.RequestError as exc:
         raise GitHubNetworkError(
-            f"Network error while fetching '{normalized_path}': {exc}"
+            f"Network error while fetching '{normalized_path}': {_scrub_github_token(str(exc))}"
         ) from exc
 
     _check_scoped_response_errors(
@@ -1133,7 +1134,7 @@ async def fetch_files_for_context(
         await _load_all(client)
     else:
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as local_client:

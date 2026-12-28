@@ -9,6 +9,7 @@
 - **Database:** Neon PostgreSQL with TLS (`sslmode=require`) & automated backups/PITR.
 - **Object Storage:** Private DBByte S3-compatible bucket (`firstpr-storage`, `https://s3.dbbyte.com`, region `auto`, path-style addressing).
 - **Email:** Resend HTTPS API (`EMAIL_PROVIDER=resend`) with verified sender domain.
+- **GitHub API (Optional Token):** Public repository/issue discovery works unauthenticated (`60 req/hr/IP`). Setting an optional server-side `GITHUB_TOKEN` (fine-grained read-only public token, never exposed to the frontend) raises the limit to `5,000 req/hr`.
 - **AI:** Safely disabled by default (`AI_MENTOR_ENABLED=false`). When enabled (`AI_MENTOR_ENABLED=true`), requires server-side `GEMINI_API_KEY` (Google Gemini Interactions API).
 
 ## Origin, CORS & Cookie Security

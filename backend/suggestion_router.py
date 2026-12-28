@@ -54,13 +54,13 @@ from backend.storage_service import (
     get_object_storage,
 )
 from backend.github_service import (
-    DEFAULT_HEADERS,
     REQUEST_TIMEOUT,
     GitHubRateLimitError,
     GitHubServiceError,
     fetch_repository_languages,
     fetch_repository_metadata,
     fetch_repository_readme,
+    get_github_headers,
 )
 from backend.issue_finder import fetch_issue_by_number
 from backend.repo_content_service import (
@@ -177,7 +177,7 @@ async def get_repo_tree(
     try:
         clean_owner, clean_repo = validate_repo_slug(owner, repo)
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:
@@ -245,7 +245,7 @@ async def generate_suggestions(
     # 3. Fetch repo metadata, resolve immutable commit SHA, and fetch selected files.
     try:
         async with httpx.AsyncClient(
-            headers=DEFAULT_HEADERS,
+            headers=get_github_headers(),
             timeout=REQUEST_TIMEOUT,
             follow_redirects=True,
         ) as client:
