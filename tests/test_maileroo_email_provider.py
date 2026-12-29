@@ -175,6 +175,23 @@ class MailerooEmailProviderTests(unittest.TestCase):
             )
         self.assertIn("MAILEROO_API_KEY", str(ctx.exception))
 
+    def test_build_verification_url_normalizes_to_frontend_verify_email_route(self) -> None:
+        token = "tok_abc123"
+        expected = f"https://firstpr-api-ztns.onrender.com/verify-email?token={token}"
+        for base in (
+            "https://firstpr-api-ztns.onrender.com/verify-email",
+            "https://firstpr-api-ztns.onrender.com/verify-email/",
+            "https://firstpr-api-ztns.onrender.com",
+            "https://firstpr-api-ztns.onrender.com/",
+            "https://firstpr-api-ztns.onrender.com/api/owner/email/confirm",
+            "https://firstpr-api-ztns.onrender.com/api/verify-email",
+        ):
+            with self.subTest(base=base):
+                self.assertEqual(
+                    owner_router._build_verification_url(base, token),
+                    expected,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

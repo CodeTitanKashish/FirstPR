@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr
 from typing import Any
+from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -155,6 +156,18 @@ class EmailDeliveryError(RuntimeError):
     """Raised when the transactional email provider fails to send a message."""
 
 
+def _build_verification_url(verify_url_base: str, verification_token: str) -> str:
+    """Build a safe frontend /verify-email link even if base omits or mis-sets the path."""
+    raw_base = (verify_url_base or "").strip()
+    parsed = urlparse(raw_base)
+    path = (parsed.path or "").rstrip("/")
+    if not path or path == "/api/owner/email/confirm" or path.startswith("/api/"):
+        path = "/verify-email"
+    normalized_base = urlunparse(parsed._replace(path=path, fragment=""))
+    sep = "&" if "?" in normalized_base else "?"
+    return f"{normalized_base}{sep}token={quote(verification_token, safe='')}"
+
+
 class EmailVerificationProvider(ABC):
     @abstractmethod
     def send_verification(self, *, to_email: str, verification_token: str) -> None:
@@ -234,7 +247,7 @@ class ResendEmailVerificationProvider(EmailVerificationProvider):
 
     def send_verification(self, *, to_email: str, verification_token: str) -> None:
         if self._verify_url_base:
-            verify_link = f"{self._verify_url_base}?token={verification_token}"
+            verify_link = _build_verification_url(self._verify_url_base, verification_token)
             body_text = (
                 "Verify your FirstPR email address by opening this link:\n\n"
                 f"{verify_link}\n\n"
@@ -340,7 +353,7 @@ class MailerooEmailVerificationProvider(EmailVerificationProvider):
 
     def send_verification(self, *, to_email: str, verification_token: str) -> None:
         if self._verify_url_base:
-            verify_link = f"{self._verify_url_base}?token={verification_token}"
+            verify_link = _build_verification_url(self._verify_url_base, verification_token)
             body_text = (
                 "Verify your FirstPR email address by opening this link:\n\n"
                 f"{verify_link}\n\n"
