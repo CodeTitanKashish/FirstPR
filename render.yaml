@@ -24,8 +24,12 @@ services:
         value: resend
       - key: RESEND_API_KEY
         sync: false
+      - key: MAILEROO_API_KEY
+        sync: false
       - key: EMAIL_FROM
         sync: false
+      - key: EMAIL_FROM_NAME
+        value: FirstPR
       - key: EMAIL_VERIFY_URL_BASE
         sync: false
       - key: PASSWORD_RESET_URL_BASE

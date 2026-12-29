@@ -116,10 +116,12 @@ BETA_INVITE_CODES = tuple(
     code.strip() for code in _raw_invite_codes.split(",") if code.strip()
 )
 
-# Transactional email verification provider ('noop' allowed in dev/test only; 'resend' for staging/prod).
+# Transactional email provider ('noop' allowed in dev/test only; 'resend' or 'maileroo' for staging/prod).
 EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "noop").strip().lower()
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+MAILEROO_API_KEY = os.getenv("MAILEROO_API_KEY", "").strip()
 EMAIL_FROM = os.getenv("EMAIL_FROM", "").strip()
+EMAIL_FROM_NAME = os.getenv("EMAIL_FROM_NAME", "FirstPR").strip() or "FirstPR"
 EMAIL_VERIFY_URL_BASE = os.getenv("EMAIL_VERIFY_URL_BASE", "").strip().rstrip("/")
 PASSWORD_RESET_URL_BASE = os.getenv("PASSWORD_RESET_URL_BASE", "").strip().rstrip("/")
 PASSWORD_RESET_TTL_MINUTES = int(os.getenv("PASSWORD_RESET_TTL_MINUTES", "30"))
@@ -143,6 +145,7 @@ def validate_production_config(
     ai_mentor_enabled: bool | None = None,
     email_provider: str | None = None,
     resend_api_key: str | None = None,
+    maileroo_api_key: str | None = None,
     email_from: str | None = None,
     email_verify_url_base: str | None = None,
 ) -> None:
@@ -191,11 +194,16 @@ def validate_production_config(
         raise RuntimeError(f"GEMINI_API_KEY is required in {env} when AI_MENTOR_ENABLED=true.")
 
     provider = (EMAIL_PROVIDER if email_provider is None else email_provider).strip().lower()
-    if provider != "resend":
-        raise RuntimeError(f"EMAIL_PROVIDER must be set to 'resend' in {env}.")
-    api_key = (RESEND_API_KEY if resend_api_key is None else resend_api_key).strip()
-    if not api_key:
-        raise RuntimeError(f"RESEND_API_KEY is required in {env}.")
+    if provider not in {"resend", "maileroo"}:
+        raise RuntimeError(f"EMAIL_PROVIDER must be set to 'resend' or 'maileroo' in {env}.")
+    if provider == "resend":
+        api_key = (RESEND_API_KEY if resend_api_key is None else resend_api_key).strip()
+        if not api_key:
+            raise RuntimeError(f"RESEND_API_KEY is required in {env}.")
+    else:
+        api_key = (MAILEROO_API_KEY if maileroo_api_key is None else maileroo_api_key).strip()
+        if not api_key:
+            raise RuntimeError(f"MAILEROO_API_KEY is required in {env}.")
     sender = (EMAIL_FROM if email_from is None else email_from).strip()
     if not sender:
         raise RuntimeError(f"EMAIL_FROM is required in {env}.")

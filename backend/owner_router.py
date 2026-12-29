@@ -16,6 +16,7 @@ import struct
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 from typing import Any
 
 import httpx
@@ -31,8 +32,10 @@ from backend.config import (
     AI_MENTOR_ENABLED,
     APP_ENV,
     EMAIL_FROM,
+    EMAIL_FROM_NAME,
     EMAIL_PROVIDER,
     EMAIL_VERIFY_URL_BASE,
+    MAILEROO_API_KEY,
     RESEND_API_KEY,
     SECRET_KEY,
 )
@@ -144,6 +147,7 @@ def _generate_recovery_code() -> str:
 
 
 RESEND_API_URL = "https://api.resend.com/emails"
+MAILEROO_API_URL = "https://smtp.maileroo.com/api/v2/emails"
 EMAIL_REQUEST_TIMEOUT = 10.0
 
 
@@ -263,6 +267,112 @@ class ResendEmailVerificationProvider(EmailVerificationProvider):
         )
 
 
+class MailerooEmailVerificationProvider(EmailVerificationProvider):
+    """Transactional email delivery via Maileroo Email API v2 using httpx."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        from_email: str,
+        from_name: str = "FirstPR",
+        verify_url_base: str = "",
+        client: httpx.Client | None = None,
+    ) -> None:
+        self._api_key = (api_key or "").strip()
+        raw_from = (from_email or "").strip()
+        parsed_name, parsed_addr = parseaddr(raw_from)
+        self._from_address = (parsed_addr or raw_from).strip()
+        self._from_name = (parsed_name or from_name or "FirstPR").strip()
+        self._verify_url_base = (verify_url_base or "").strip().rstrip("/")
+        self._injected_client = client
+        if not self._api_key or not self._from_address:
+            raise EmailDeliveryError(
+                "Maileroo email provider requires MAILEROO_API_KEY and EMAIL_FROM."
+            )
+
+    def _post_email(self, *, to_email: str, subject: str, text: str) -> None:
+        payload = {
+            "from": {
+                "address": self._from_address,
+                "display_name": self._from_name,
+            },
+            "to": [{"address": to_email.strip()}],
+            "subject": subject,
+            "plain": text,
+        }
+        headers = {
+            "X-Api-Key": self._api_key,
+            "Content-Type": "application/json",
+        }
+
+        try:
+            if self._injected_client is not None:
+                response = self._injected_client.post(
+                    MAILEROO_API_URL,
+                    headers=headers,
+                    json=payload,
+                    timeout=EMAIL_REQUEST_TIMEOUT,
+                )
+            else:
+                with httpx.Client(timeout=EMAIL_REQUEST_TIMEOUT) as client:
+                    response = client.post(
+                        MAILEROO_API_URL,
+                        headers=headers,
+                        json=payload,
+                    )
+        except httpx.TimeoutException as exc:
+            raise EmailDeliveryError("Email provider request timed out.") from exc
+        except httpx.RequestError as exc:
+            raise EmailDeliveryError("Unable to reach the email provider.") from exc
+
+        if response.status_code not in (200, 201, 202):
+            raise EmailDeliveryError(
+                f"Email provider rejected the email (status {response.status_code})."
+            )
+
+        try:
+            body = response.json()
+        except ValueError:
+            return
+        if isinstance(body, dict) and body.get("success") is False:
+            raise EmailDeliveryError("Email provider reported failure accepting the email.")
+
+    def send_verification(self, *, to_email: str, verification_token: str) -> None:
+        if self._verify_url_base:
+            verify_link = f"{self._verify_url_base}?token={verification_token}"
+            body_text = (
+                "Verify your FirstPR email address by opening this link:\n\n"
+                f"{verify_link}\n\n"
+                f"This link expires in {EMAIL_VERIFY_TTL_HOURS} hours."
+            )
+        else:
+            body_text = (
+                "Your FirstPR email verification token is:\n\n"
+                f"{verification_token}\n\n"
+                f"This token expires in {EMAIL_VERIFY_TTL_HOURS} hours."
+            )
+
+        self._post_email(
+            to_email=to_email,
+            subject="Verify your FirstPR email address",
+            text=body_text,
+        )
+
+    def send_password_reset(self, *, to_email: str, reset_url: str, expires_minutes: int) -> None:
+        body_text = (
+            "We received a request to reset your FirstPR password.\n\n"
+            f"Reset your password using this link:\n\n{reset_url}\n\n"
+            f"This link expires in {expires_minutes} minutes and can only be used once.\n\n"
+            "If you did not request a password reset, you can safely ignore this email."
+        )
+        self._post_email(
+            to_email=to_email,
+            subject="Reset your FirstPR password",
+            text=body_text,
+        )
+
+
 _email_provider: EmailVerificationProvider | None = None
 
 
@@ -279,9 +389,16 @@ def get_email_provider() -> EmailVerificationProvider:
             from_email=EMAIL_FROM,
             verify_url_base=EMAIL_VERIFY_URL_BASE,
         )
+    if EMAIL_PROVIDER == "maileroo":
+        return MailerooEmailVerificationProvider(
+            api_key=MAILEROO_API_KEY,
+            from_email=EMAIL_FROM,
+            from_name=EMAIL_FROM_NAME,
+            verify_url_base=EMAIL_VERIFY_URL_BASE,
+        )
     if APP_ENV in {"staging", "production"}:
         raise EmailDeliveryError(
-            "A real email verification provider (EMAIL_PROVIDER=resend) is required in staging and production."
+            "A real email verification provider (EMAIL_PROVIDER=resend or maileroo) is required in staging and production."
         )
     return NoOpEmailProvider()
 
