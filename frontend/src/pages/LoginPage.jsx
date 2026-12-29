@@ -9,7 +9,7 @@ import { getSafeRedirectPath } from '../services/api'
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
 
 export default function LoginPage() {
-  const { refreshUser, isAuthenticated, loading: authLoading } = useAuth()
+  const { user, refreshUser, isAuthenticated, loading: authLoading } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const redirectTo = getSafeRedirectPath(location.state?.from, '/dashboard')
@@ -29,7 +29,7 @@ export default function LoginPage() {
   const [success, setSuccess] = useState('')
 
   if (!authLoading && isAuthenticated) {
-    return <Navigate to={redirectTo} replace />
+    return <Navigate to={user?.role === 'owner' ? '/owner' : redirectTo} replace />
   }
 
   const handleSubmit = async (event) => {
@@ -109,9 +109,15 @@ export default function LoginPage() {
       setMfaCode('')
       setRecoveryCode('')
       setMfaRequired(false)
+      const isOwner = payload?.role === 'owner'
+      const target = isOwner ? '/owner' : redirectTo
       await refreshUser()
-      setSuccess('Signed in successfully. Redirecting to your workspace…')
-      navigate(redirectTo, { replace: true })
+      setSuccess(
+        isOwner
+          ? 'Signed in successfully. Redirecting to the Owner Console…'
+          : 'Signed in successfully. Redirecting to your workspace…'
+      )
+      navigate(target, { replace: true })
     } catch {
       setError('Unable to reach the FirstPR server. Please check your connection and try again.')
     } finally {

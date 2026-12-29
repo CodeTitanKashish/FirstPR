@@ -7,7 +7,6 @@ import {
   ScrollText,
   KeyRound,
   Activity,
-  ArrowLeft,
   Menu,
   X,
   LogOut,
@@ -94,17 +93,6 @@ function OwnerSidebarContent({ onNavigate }) {
               </NavLink>
             )
           })}
-
-          <div className="pt-4 mt-4 border-t border-white/[0.07]">
-            <Link
-              to="/dashboard"
-              onClick={onNavigate}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100 transition-colors"
-            >
-              <ArrowLeft className="h-4 w-4 shrink-0" />
-              User Workspace
-            </Link>
-          </div>
         </nav>
       </div>
 

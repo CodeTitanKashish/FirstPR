@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import {
   Search,
   CircleDot,
@@ -63,7 +63,7 @@ export default function DashboardPage() {
     const controller = new AbortController()
     async function loadWorkspace() {
       if (authLoading) return
-      if (!isAuthenticated) {
+      if (!isAuthenticated || user?.role === 'owner') {
         setSavedRepos([])
         setBookmarkedIssues([])
         setWorkspaceError('')
@@ -93,7 +93,11 @@ export default function DashboardPage() {
     }
     loadWorkspace()
     return () => controller.abort()
-  }, [authLoading, isAuthenticated])
+  }, [authLoading, isAuthenticated, user?.role])
+
+  if (!authLoading && user?.role === 'owner') {
+    return <Navigate to="/owner" replace />
+  }
 
   const toggleItem = (id) => {
     setChecklist((prev) => {

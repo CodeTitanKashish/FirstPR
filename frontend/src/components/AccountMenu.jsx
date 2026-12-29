@@ -84,55 +84,7 @@ export default function AccountMenu({ align = 'right' }) {
           </div>
 
           <div className="py-1 space-y-0.5">
-            <Link
-              to="/dashboard"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <LayoutDashboard className="h-3.5 w-3.5 text-zinc-400" />
-              Dashboard
-            </Link>
-            <Link
-              to="/explore"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <Search className="h-3.5 w-3.5 text-zinc-400" />
-              Explore Repositories
-            </Link>
-            <Link
-              to="/issues"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <CircleDot className="h-3.5 w-3.5 text-zinc-400" />
-              Discover Issues
-            </Link>
-            <Link
-              to="/saved"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <FolderGit2 className="h-3.5 w-3.5 text-zinc-400" />
-              Saved Repositories
-            </Link>
-            <Link
-              to="/bookmarks"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <Bookmark className="h-3.5 w-3.5 text-zinc-400" />
-              Bookmarked Issues
-            </Link>
-            <Link
-              to="/suggestions"
-              onClick={() => setOpen(false)}
-              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
-            >
-              <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
-              Code Suggestions
-            </Link>
-            {user.role === 'owner' && (
+            {user.role === 'owner' ? (
               <Link
                 to="/owner"
                 onClick={() => setOpen(false)}
@@ -141,6 +93,57 @@ export default function AccountMenu({ align = 'right' }) {
                 <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
                 Owner Console
               </Link>
+            ) : (
+              <>
+                <Link
+                  to="/dashboard"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <LayoutDashboard className="h-3.5 w-3.5 text-zinc-400" />
+                  Dashboard
+                </Link>
+                <Link
+                  to="/explore"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <Search className="h-3.5 w-3.5 text-zinc-400" />
+                  Explore Repositories
+                </Link>
+                <Link
+                  to="/issues"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <CircleDot className="h-3.5 w-3.5 text-zinc-400" />
+                  Discover Issues
+                </Link>
+                <Link
+                  to="/saved"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <FolderGit2 className="h-3.5 w-3.5 text-zinc-400" />
+                  Saved Repositories
+                </Link>
+                <Link
+                  to="/bookmarks"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <Bookmark className="h-3.5 w-3.5 text-zinc-400" />
+                  Bookmarked Issues
+                </Link>
+                <Link
+                  to="/suggestions"
+                  onClick={() => setOpen(false)}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white transition-colors"
+                >
+                  <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+                  Code Suggestions
+                </Link>
+              </>
             )}
           </div>
 

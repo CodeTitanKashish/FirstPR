@@ -184,10 +184,10 @@ export default function Navbar() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  to="/dashboard"
+                  to={user.role === 'owner' ? '/owner' : '/dashboard'}
                   onClick={() => setMobileOpen(false)}
                 >
-                  Open Dashboard
+                  {user.role === 'owner' ? 'Owner Console' : 'Open Dashboard'}
                 </Button>
                 <Button
                   variant="outline"
