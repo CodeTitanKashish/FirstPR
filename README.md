@@ -3,6 +3,8 @@
 **Your first step into open source.**  
 Built by team **APEX_HAYES**.
 
+**Live app:** https://firstpr-api-ztns.onrender.com (invite-only beta, 18+). The free server may take about a minute to wake up.
+
 FirstPR is an AI-assisted open-source contribution assistant designed for beginners who want to understand real GitHub issues, inspect relevant repository files, review proposed code changes, and prepare clean contribution packages — while keeping a human in explicit control of every decision.
 
 ---
@@ -17,17 +19,18 @@ FirstPR breaks that journey into guided, transparent, approval-gated steps.
 
 ## Target Users
 
-- First-time open-source contributors and students
+- First-time open-source contributors aged 18 or older
 - Hackathon participants learning real-world GitHub workflows
 - Junior developers exploring unfamiliar public repositories
 
 ---
 
-## Implemented & Verified Features
+## Implemented Features
 
 - **Public GitHub Repository Explorer** (`/explore`) — Inspect repository metadata, stars, forks, open issue counts, default branch, languages, and README via the public GitHub REST API (with rate-limit header visibility and short-TTL caching).
 - **Beginner-Friendly Issue Discovery** (`/issues`) — Browse open issues (excluding pull requests), filter by label, and toggle `good first issue` filtering.
 - **Authentication & Account Security** (`/signup`, `/login`, `/forgot-password`, `/reset-password`) — Registration (with optional invite-only beta gate), Argon2id password hashing, HMAC-hashed `HttpOnly` cookie sessions, neutral anti-enumeration forgot-password flow, single-use expiring password-reset tokens with session revocation, and sole-owner authority (CLI bootstrap, RFC 6238 TOTP MFA, single-use recovery codes, email verification tokens, immutable audit logs).
+- **Owner Invitations** (`/owner/invitations`) — Create invite codes with usage limits and optional expiry, and revoke them. Only HMAC-SHA256 hashes are stored; each code is shown once.
 - **Personal Workspace** (`/saved`, `/bookmarks`) — Save repositories and bookmark issues per authenticated user.
 - **AI Issue Mentor** — Explains a fetched GitHub issue in beginner-friendly language across six sections (simple explanation, problem identification, prerequisites, investigation steps, repository context, learning resources) using Gemini with `store: false`, evidence classifications (`verified` / `inferred` / `suggested`), and official documentation URL validation. Authoritative GitHub facts are kept separate from AI interpretation.
 - **AI Code Suggestions with Human Approval** (`/suggestions`) — Fetches pinned commit-SHA repository content (up to 3 files, 100 KB/file, 250 KB total), enforces `modify`/`create` only (blocks `delete`), renders unified diffs, validates against snapshot tampering, and requires explicit human approval or rejection.
@@ -42,10 +45,10 @@ FirstPR breaks that journey into guided, transparent, approval-gated steps.
 | :--- | :--- |
 | **Frontend** | React, Vite, Tailwind CSS, React Router, Lucide React |
 | **Backend** | Python, FastAPI, Pydantic, httpx, Argon2id (`argon2-cffi`) |
-| **Database & Migrations** | SQLAlchemy 2 Core, Alembic (`0001`–`0005`), PostgreSQL (staging/production), disposable in-memory SQLite (local dev/tests) |
+| **Database & Migrations** | SQLAlchemy 2 Core, Alembic (`0001`–`0006`), PostgreSQL (staging/production), disposable in-memory SQLite (local dev/tests) |
 | **Object Storage** | Private Cloudflare R2 (`S3ObjectStorage` / `boto3` in staging/production), `InMemoryObjectStorage` (dev/tests) |
-| **AI Provider** | Google Gemini Interactions API (`gemini-3.6-flash`, stateless `store: false`) |
-| **Email Provider** | Resend HTTPS API (`EMAIL_PROVIDER=resend` in staging/production), `NoOpEmailProvider` (dev/tests) |
+| **AI Provider** | Google Gemini Interactions API (model set by `GEMINI_MODEL`, stateless `store: false`) |
+| **Email Provider** | Maileroo HTTPS API (production), Resend supported, `NoOpEmailProvider` (dev/tests) |
 | **CI & Deployment Config** | GitHub Actions (`.github/workflows/ci.yml`), `Dockerfile`, `render.yaml` |
 
 ---
@@ -111,7 +114,7 @@ Copy [`.env.example`](.env.example) to `.env` and fill in values locally. **Neve
   - `COOKIE_SECURE=true` and HTTPS non-localhost `FRONTEND_ORIGINS`.
   - Complete private Cloudflare R2 credentials (`R2_BUCKET`, `R2_ENDPOINT_URL`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
   - `GEMINI_API_KEY`.
-  - `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, `EMAIL_FROM`, and HTTPS non-localhost `EMAIL_VERIFY_URL_BASE`.
+  - `EMAIL_PROVIDER` (`maileroo` or `resend`) with its API key, `EMAIL_FROM`, and an HTTPS non-localhost `EMAIL_VERIFY_URL_BASE`.
 
 For deployment architecture and owner bootstrap steps, see [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`BETA_CHECKLIST.md`](BETA_CHECKLIST.md).
 
@@ -123,18 +126,17 @@ For deployment architecture and owner bootstrap steps, see [`DEPLOYMENT.md`](DEP
 - **No autonomous GitHub writes:** FirstPR never automatically creates branches, commits, pushes, or pull requests.
 - **Exclusive owner authority:** Sole-owner account creation is CLI-only (`backend/bootstrap_owner.py`) and protected by a partial unique index (`idx_single_owner`), email verification, TOTP MFA, and append-only audit logs. Public signup always creates standard `user` accounts.
 - **Zero secret leakage:** Tokens and passwords are never stored in plaintext (Argon2id for passwords; HMAC-SHA256 for sessions and reset tokens). Sensitive paths (`.env`, private keys, credentials) are blocked in repository content fetching.
-- **Zero PC dependency in production:** Staging/production architectures rely exclusively on managed cloud services (PostgreSQL, R2, Resend, Render, Cloudflare Pages).
+- **Zero PC dependency in production:** Staging/production architectures rely exclusively on managed cloud services (PostgreSQL, R2, Maileroo, Render).
 
 ---
 
 ## Current Limitations & Deployment Status
 
-- **Deployment status:** **Not yet deployed publicly.** Cloud infrastructure (managed PostgreSQL, Cloudflare R2, Resend, Render backend, Cloudflare Pages frontend) has not been provisioned; this repository contains source code, tests, CI, and deployment blueprints only.
-- **Email delivery:** Live Resend email delivery has not yet been verified against a real domain/API key (automated tests use mocked providers).
-- **Database migrations:** Alembic migrations `0001`–`0005` have been tested on disposable SQLite; verification against live PostgreSQL 16 is pending staging provisioning.
-- **GitHub API rate limit:** Public repository discovery uses unauthenticated GitHub REST API calls (`60 req/hr` per IP), mitigated by short-TTL caching and cooldown handling.
-- **Password-reset rate limiter:** Currently uses in-memory per-process buckets; pair with a shared DB or edge rate limiter for multi-instance deployments.
-- **Live browser QA:** Interactive Chrome DevTools verification of `/contributions`, `/pull-requests`, `/forgot-password`, and `/reset-password` has not yet been run via automation.
+- **Deployment:** Live on Render (free plan) with PostgreSQL. The server sleeps when inactive.
+- **AI Mentor:** It does not read the full repository source, and depends on model availability. Check its suggestions.
+- **Database migrations:** Run Alembic manually before deploying schema changes.
+- **Testing:** Not every page has been fully checked in the live browser app.
+- **Password-reset rate limiter:** Uses in-memory per-process buckets.
 
 ---
 
