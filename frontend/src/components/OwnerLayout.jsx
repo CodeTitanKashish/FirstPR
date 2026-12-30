@@ -4,6 +4,7 @@ import {
   ShieldCheck,
   LayoutDashboard,
   Users,
+  Ticket,
   ScrollText,
   KeyRound,
   Activity,
@@ -19,6 +20,7 @@ import { useAuth } from '../context/AuthContext'
 const OWNER_NAV = [
   { label: 'Overview', to: '/owner', icon: LayoutDashboard, end: true },
   { label: 'Users', to: '/owner/users', icon: Users },
+  { label: 'Invitations', to: '/owner/invitations', icon: Ticket },
   { label: 'Audit Logs', to: '/owner/audit', icon: ScrollText },
   { label: 'Security', to: '/owner/security', icon: KeyRound },
   { label: 'System', to: '/owner/system', icon: Activity },

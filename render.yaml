@@ -21,7 +21,7 @@ services:
       - key: BETA_INVITE_CODES
         sync: false
       - key: EMAIL_PROVIDER
-        value: resend
+        value: maileroo
       - key: RESEND_API_KEY
         sync: false
       - key: MAILEROO_API_KEY
@@ -41,7 +41,7 @@ services:
       - key: SECRET_KEY
         sync: false
       - key: AI_MENTOR_ENABLED
-        value: "false"
+        value: "true"
       - key: GEMINI_API_KEY
         sync: false
       - key: FRONTEND_ORIGINS

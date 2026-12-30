@@ -118,6 +118,22 @@ password_reset_tokens = Table(
     Index("idx_password_reset_user", "user_id"),
 )
 
+invitation_codes = Table(
+    "invitation_codes",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("code_hash", Text, nullable=False, unique=True),
+    Column("max_uses", Integer, nullable=False, server_default="1"),
+    Column("uses_count", Integer, nullable=False, server_default="0"),
+    Column("expires_at", Text, nullable=True),
+    Column("revoked_at", Text, nullable=True),
+    Column("created_by_user_id", Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
+    Column("created_at", Text, nullable=False),
+    CheckConstraint("max_uses >= 1", name="ck_invitation_codes_max_uses"),
+    CheckConstraint("uses_count >= 0", name="ck_invitation_codes_uses_count"),
+    Index("idx_invitation_codes_created_at", "created_at", "id"),
+)
+
 sessions = Table(
     "sessions",
     metadata,

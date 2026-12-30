@@ -16,6 +16,7 @@ import ResetPasswordPage from './pages/ResetPasswordPage'
 import VerifyEmailPage from './pages/VerifyEmailPage'
 import OwnerOverviewPage from './pages/owner/OwnerOverviewPage'
 import OwnerUsersPage from './pages/owner/OwnerUsersPage'
+import OwnerInvitationsPage from './pages/owner/OwnerInvitationsPage'
 import OwnerAuditPage from './pages/owner/OwnerAuditPage'
 import OwnerSecurityPage from './pages/owner/OwnerSecurityPage'
 import OwnerSystemPage from './pages/owner/OwnerSystemPage'
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/owner" element={<OwnerOverviewPage />} />
           <Route path="/owner/users" element={<OwnerUsersPage />} />
+          <Route path="/owner/invitations" element={<OwnerInvitationsPage />} />
           <Route path="/owner/audit" element={<OwnerAuditPage />} />
           <Route path="/owner/security" element={<OwnerSecurityPage />} />
           <Route path="/owner/system" element={<OwnerSystemPage />} />

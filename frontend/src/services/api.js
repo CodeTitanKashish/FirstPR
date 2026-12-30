@@ -788,6 +788,33 @@ export function requestOwnerEmailVerification() {
   })
 }
 
+export function fetchOwnerInvitations({ signal } = {}) {
+  return apiRequest('/api/owner/invitations', {
+    method: 'GET',
+    notifyOn401: true,
+    signal,
+  })
+}
+
+export function createOwnerInvitation({ maxUses = 1, expiresAt = null } = {}) {
+  const body = { max_uses: Number(maxUses) }
+  if (expiresAt) {
+    body.expires_at = expiresAt
+  }
+  return apiRequest('/api/owner/invitations', {
+    method: 'POST',
+    notifyOn401: true,
+    body,
+  })
+}
+
+export function revokeOwnerInvitation(invitationId) {
+  return apiRequest(`/api/owner/invitations/${encodeURIComponent(invitationId)}/revoke`, {
+    method: 'POST',
+    notifyOn401: true,
+  })
+}
+
 export function fetchServiceHealth({ signal } = {}) {
   return apiRequest('/health', { method: 'GET', signal })
 }

@@ -14,7 +14,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
@@ -35,6 +35,7 @@ from backend.config import (
 from backend.ai_service import AIMentorRateLimitError
 from backend.database import (
     get_db,
+    invitation_codes,
     owner_audit_logs,
     owner_recovery_codes,
     password_reset_tokens,
@@ -287,6 +288,15 @@ def require_admin_or_owner(
     return current_user
 
 
+def hash_invitation_code(raw_code: str) -> str:
+    """HMAC-SHA256 of an invitation code; only this hash is stored."""
+    return hmac.new(
+        SECRET_KEY.encode("utf-8"),
+        raw_code.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def _is_valid_invite_code(provided: str | None) -> bool:
     if not provided or not provided.strip() or not BETA_INVITE_CODES:
         return False
@@ -296,6 +306,48 @@ def _is_valid_invite_code(provided: str | None) -> bool:
         if hmac.compare_digest(candidate, allowed):
             matched = True
     return matched
+
+
+def _is_active_db_invite_code(conn: Connection, provided: str | None, now_iso: str) -> bool:
+    if not provided or not provided.strip():
+        return False
+    candidate_hash = hash_invitation_code(provided)
+    row = (
+        conn.execute(
+            select(invitation_codes.c.id).where(
+                invitation_codes.c.code_hash == candidate_hash,
+                invitation_codes.c.revoked_at.is_(None),
+                invitation_codes.c.uses_count < invitation_codes.c.max_uses,
+                or_(
+                    invitation_codes.c.expires_at.is_(None),
+                    invitation_codes.c.expires_at > now_iso,
+                ),
+            )
+        )
+        .first()
+    )
+    return row is not None
+
+
+def _claim_db_invite_code(conn: Connection, provided: str | None, now_iso: str) -> bool:
+    """Atomically increment uses_count for a valid, unrevoked, unexpired DB invite code."""
+    if not provided or not provided.strip():
+        return False
+    candidate_hash = hash_invitation_code(provided)
+    result = conn.execute(
+        update(invitation_codes)
+        .where(
+            invitation_codes.c.code_hash == candidate_hash,
+            invitation_codes.c.revoked_at.is_(None),
+            invitation_codes.c.uses_count < invitation_codes.c.max_uses,
+            or_(
+                invitation_codes.c.expires_at.is_(None),
+                invitation_codes.c.expires_at > now_iso,
+            ),
+        )
+        .values(uses_count=invitation_codes.c.uses_count + 1)
+    )
+    return bool(result.rowcount and result.rowcount > 0)
 
 
 @router.post(
@@ -309,11 +361,18 @@ def register_user(
     conn: Connection = Depends(get_db),
 ) -> UserPublic:
     """Create a new user account with an Argon2id password hash and start a session."""
-    if INVITE_ONLY_REGISTRATION and not _is_valid_invite_code(payload.invite_code):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A valid invite code is required to register during the beta.",
-        )
+    now_iso = _utc_now().isoformat()
+    env_invite_valid = False
+    db_invite_valid = False
+    if INVITE_ONLY_REGISTRATION:
+        db_invite_valid = _is_active_db_invite_code(conn, payload.invite_code, now_iso)
+        if not db_invite_valid:
+            env_invite_valid = _is_valid_invite_code(payload.invite_code)
+        if not db_invite_valid and not env_invite_valid:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A valid invite code is required to register during the beta.",
+            )
 
     if payload.password != payload.confirm_password:
         raise HTTPException(
@@ -336,6 +395,14 @@ def register_user(
     created_at = _utc_now().isoformat()
 
     try:
+        if INVITE_ONLY_REGISTRATION and db_invite_valid:
+            claimed = _claim_db_invite_code(conn, payload.invite_code, created_at)
+            if not claimed:
+                conn.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="A valid invite code is required to register during the beta.",
+                )
         result = conn.execute(
             insert(users).values(
                 full_name=payload.full_name,

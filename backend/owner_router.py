@@ -21,13 +21,19 @@ from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.engine import Connection
 
 from backend.ai_service import AIMentorRateLimitError
-from backend.auth import UserPublic, get_current_user, record_owner_audit, require_owner
+from backend.auth import (
+    UserPublic,
+    get_current_user,
+    hash_invitation_code,
+    record_owner_audit,
+    require_owner,
+)
 from backend.rate_limit_service import SharedDBRateLimiter
 from backend.config import (
     AI_MENTOR_ENABLED,
@@ -46,6 +52,7 @@ from backend.database import (
     contribution_preparations,
     email_verification_tokens,
     get_db,
+    invitation_codes,
     owner_audit_logs,
     owner_recovery_codes,
     pr_preparations,
@@ -953,3 +960,199 @@ def list_owner_audit_logs(
         )
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Owner-only Invitation Code Management
+# ---------------------------------------------------------------------------
+
+_INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _generate_invitation_code() -> str:
+    groups = [
+        "".join(secrets.choice(_INVITE_ALPHABET) for _ in range(4))
+        for _ in range(3)
+    ]
+    return "FPR-" + "-".join(groups)
+
+
+def _invitation_status(row: Any, now_iso: str) -> str:
+    if row["revoked_at"] is not None:
+        return "revoked"
+    if row["expires_at"] is not None and str(row["expires_at"]) <= now_iso:
+        return "expired"
+    if int(row["uses_count"]) >= int(row["max_uses"]):
+        return "exhausted"
+    return "active"
+
+
+class CreateInvitationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_uses: int = Field(default=1, ge=1, le=1000)
+    expires_at: str | None = Field(default=None, max_length=64)
+
+
+class InvitationCodeEntry(BaseModel):
+    id: int
+    max_uses: int
+    uses_count: int
+    expires_at: str | None = None
+    revoked_at: str | None = None
+    status: str
+    created_at: str
+
+
+class InvitationCreatedResponse(InvitationCodeEntry):
+    """Creation response: the only time the raw code is ever returned."""
+
+    code: str
+
+
+def _row_to_invitation_entry(row: Any, now_iso: str) -> InvitationCodeEntry:
+    return InvitationCodeEntry(
+        id=int(row["id"]),
+        max_uses=int(row["max_uses"]),
+        uses_count=int(row["uses_count"]),
+        expires_at=row["expires_at"],
+        revoked_at=row["revoked_at"],
+        status=_invitation_status(row, now_iso),
+        created_at=str(row["created_at"]),
+    )
+
+
+@router.get("/invitations", response_model=list[InvitationCodeEntry])
+def list_owner_invitations(
+    _owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> list[InvitationCodeEntry]:
+    """List all owner-managed invitation codes with usage, expiry, and status."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = (
+        conn.execute(
+            select(invitation_codes).order_by(
+                invitation_codes.c.created_at.desc(),
+                invitation_codes.c.id.desc(),
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return [_row_to_invitation_entry(r, now_iso) for r in rows]
+
+
+@router.post(
+    "/invitations",
+    response_model=InvitationCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_owner_invitation(
+    payload: CreateInvitationRequest,
+    response: Response,
+    owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> InvitationCreatedResponse:
+    """Generate a new beta invitation code with a usage limit and optional expiry."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    expires_iso: str | None = None
+
+    if payload.expires_at and payload.expires_at.strip():
+        raw_exp = payload.expires_at.strip()
+        try:
+            parsed_exp = datetime.fromisoformat(raw_exp.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid expiration timestamp.",
+            ) from exc
+        if parsed_exp.tzinfo is None:
+            parsed_exp = parsed_exp.replace(tzinfo=timezone.utc)
+        else:
+            parsed_exp = parsed_exp.astimezone(timezone.utc)
+        if parsed_exp <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Expiration must be in the future.",
+            )
+        expires_iso = parsed_exp.isoformat()
+
+    code = _generate_invitation_code()
+    result = conn.execute(
+        insert(invitation_codes).values(
+            code_hash=hash_invitation_code(code),
+            max_uses=payload.max_uses,
+            uses_count=0,
+            expires_at=expires_iso,
+            revoked_at=None,
+            created_by_user_id=owner.id,
+            created_at=now_iso,
+        )
+    )
+    invitation_id = int(result.inserted_primary_key[0])
+    record_owner_audit(
+        conn,
+        actor_user_id=owner.id,
+        action="owner.invitation.created",
+        target_type="invitation_code",
+        target_id=str(invitation_id),
+        metadata={"max_uses": payload.max_uses, "has_expiry": expires_iso is not None},
+    )
+    conn.commit()
+    row = (
+        conn.execute(select(invitation_codes).where(invitation_codes.c.id == invitation_id))
+        .mappings()
+        .first()
+    )
+    response.headers["Cache-Control"] = "no-store"
+    entry = _row_to_invitation_entry(row, now_iso)
+    return InvitationCreatedResponse(**entry.model_dump(), code=code)
+
+
+@router.post("/invitations/{invitation_id}/revoke", response_model=InvitationCodeEntry)
+def revoke_owner_invitation(
+    invitation_id: int,
+    owner: UserPublic = Depends(require_owner),
+    conn: Connection = Depends(get_db),
+) -> InvitationCodeEntry:
+    """Revoke an invitation code so it can no longer be used for registration."""
+    if invitation_id < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid invitation ID.",
+        )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    row = (
+        conn.execute(select(invitation_codes).where(invitation_codes.c.id == invitation_id))
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Invitation code not found.",
+        )
+
+    if row["revoked_at"] is None:
+        conn.execute(
+            update(invitation_codes)
+            .where(invitation_codes.c.id == invitation_id)
+            .values(revoked_at=now_iso)
+        )
+        record_owner_audit(
+            conn,
+            actor_user_id=owner.id,
+            action="owner.invitation.revoked",
+            target_type="invitation_code",
+            target_id=str(invitation_id),
+        )
+        conn.commit()
+        row = (
+            conn.execute(select(invitation_codes).where(invitation_codes.c.id == invitation_id))
+            .mappings()
+            .first()
+        )
+
+    return _row_to_invitation_entry(row, now_iso)
